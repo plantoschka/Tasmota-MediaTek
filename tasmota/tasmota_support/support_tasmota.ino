@@ -444,6 +444,10 @@ void SetPowerOnState(void)
         break;
       case POWER_ALL_ON:  // All on
         TasmotaGlobal.power = devices_mask;
+#ifdef MT7697_LAMP_CEILING4
+        // Wall switch: the main light always comes on, the ambient ring (Power1) as it was.
+        TasmotaGlobal.power = (devices_mask & ~(power_t)1) | (Settings->power & devices_mask & 1);
+#endif
         SetDevicePower(TasmotaGlobal.power, SRC_RESTART);
         break;
       case POWER_ALL_SAVED_TOGGLE:

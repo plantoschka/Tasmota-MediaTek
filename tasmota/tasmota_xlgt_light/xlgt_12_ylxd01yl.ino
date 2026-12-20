@@ -265,7 +265,14 @@ bool Xlgt12(uint32_t function) {
         Settings->light_dimmer = 100;
         Settings->light_color[0] = 255;
         Settings->light_color[1] = 128;
-        Settings->light_color[3] = 26;
+        Settings->light_color[3] = 255;
+        Settings->poweronstate = 1;   // behind a wall switch: main light on, even without Wi-Fi
+#elif defined(MT7697_LAMP_ON_AT_POWER)
+        // Same for the lamps without ambient light (define it in user_config_override.h). The
+        // first start after the migration is a software reset: it restores the saved power state.
+        Settings->light_dimmer = 100;
+        Settings->power = 1;
+        Settings->poweronstate = 1;
 #endif
       }
       if (Settings->lamp_config_version < 2) {
@@ -276,7 +283,7 @@ bool Xlgt12(uint32_t function) {
       }
       if (Settings->lamp_config_version < 3) {
 #ifdef MT7697_LAMP_CEILING4
-        Settings->lamp_day_dimmer=10;
+        Settings->lamp_day_dimmer=100;
         Settings->lamp_night_dimmer=5;
 #else
         Settings->lamp_day_dimmer=Settings->lamp_night ? 10 : Settings->light_dimmer;

@@ -128,16 +128,23 @@ int main() {
   assert(Xlgt12(FUNC_MODULE_INIT));
 #ifdef MT7697_LAMP_CEILING4
   assert(TasmotaGlobal.light_type==LT_RGBWC && Settings->param[P_RGB_REMAP]==128 && YlxdReady);
-  assert(!Settings->power && !Settings->poweronstate && Settings->light_dimmer==100);
+  assert(!Settings->power && Settings->poweronstate==1 && Settings->light_dimmer==100);
+  assert(Settings->lamp_day_dimmer==100);
   assert(Settings->light_color[0]==255 && Settings->light_color[1]==128 &&
-         !Settings->light_color[2] && Settings->light_color[3]==26 && !Settings->light_color[4]);
+         !Settings->light_color[2] && Settings->light_color[3]==255 && !Settings->light_color[4]);
 #else
   assert(TasmotaGlobal.light_type==LT_CW && YlxdReady);
+#ifdef MT7697_LAMP_ON_AT_POWER
+  assert(Settings->power==1 && Settings->poweronstate==1 && Settings->light_dimmer==100);
+  assert(Settings->lamp_day_dimmer==100);
+#else
   assert(!Settings->power && !Settings->poweronstate && Settings->light_dimmer==10);
+  assert(Settings->lamp_day_dimmer==10);
+#endif
 #endif
   assert(Settings->lamp_config_version==4 && !Settings->light_correction);
   assert(!Settings->lamp_power_on_mode);
-  assert(Settings->lamp_day_dimmer==10 && Settings->lamp_night_dimmer==5);
+  assert(Settings->lamp_night_dimmer==5);
   assert(Xlgt12(FUNC_PRE_INIT) && ct_min==153 && ct_max==370);
   light_state.ct=153;
   assert(Xlgt12(FUNC_SET_CHANNELS) && duties[33]==4000 && !duties[32]);

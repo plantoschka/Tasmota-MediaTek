@@ -61,6 +61,8 @@ if __name__ == "__main__":
         ("fade-ceiling3", [HERE / "fade_test.cpp"], ceiling3),
         ("fade-ceiling4", [HERE / "fade_test.cpp"], ceiling4),
         ("lamp-driver", [HERE / "lamp_driver_test.cpp", PORT / "ylxd01yl_pwm.cpp"], []),
+        ("lamp-driver-on-at-power", [HERE / "lamp_driver_test.cpp", PORT / "ylxd01yl_pwm.cpp"],
+         ["-DMT7697_LAMP_ON_AT_POWER"]),
         ("lamp-driver-ceiling3", [HERE / "lamp_driver_test.cpp", PORT / "ylxd01yl_pwm.cpp"],
          ceiling3),
         ("lamp-driver-ceiling4", [HERE / "lamp_driver_test.cpp", PORT / "ylxd01yl_pwm.cpp"],
