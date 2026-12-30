@@ -28,13 +28,84 @@ inline bool narrow_scan(uint8_t* p, int32_t& size, unsigned channel) {
 struct ScanHint {
   uint32_t pending=0,used=0,requests=0;
   uint8_t saved=0,connected=0;
-  void arm() { __atomic_store_n(&pending,saved,__ATOMIC_RELEASE); }
-  void cancel() { __atomic_store_n(&pending,0u,__ATOMIC_RELEASE); }
+  // Only measure the first scan. Later attempts must not complete a stale sample.
+  uint32_t firstRequest=0,firstResults=0;
+  static unsigned read(const uint32_t& v) { return __atomic_load_n(&v,__ATOMIC_ACQUIRE); }
+  static void once(uint32_t& slot,uint32_t now) {
+    uint32_t empty=0;
+    __atomic_compare_exchange_n(&slot,&empty,now,false,__ATOMIC_RELEASE,__ATOMIC_RELAXED);
+  }
+  // Only shorten the first delayed scan with a valid saved channel.
+  // Never touch zero-delay requests, retries, setup or a cancelled preload.
+  uint32_t timerMs=0,associateMs=0;
+  static constexpr unsigned fastUs=0;
+  int scanDelay(int sec,int us,uint32_t now) {
+    if (sec || us!=100000 || !now || count()) return us;
+    const unsigned ch=read(pending);
+    if (!ch || ch>13) return us;
+    uint32_t empty=0;
+    return __atomic_compare_exchange_n(&timerMs,&empty,now,false,
+        __ATOMIC_RELEASE,__ATOMIC_RELAXED) ? int(fastUs) : us;
+  }
+  // Boot diagnostics only. A successful empty result is distinct from SDK failure.
+  uint32_t firstFound=0,secondFound=0,firstChannels=0,secondChannels=0;
+  uint32_t retryAt=0,requestedMs=0,forwardedMs=0;
+  uint32_t secondRequest=0,secondResults=0,secondAssociate=0,active=0;
+  static unsigned channels(const uint8_t* p,int32_t size) {
+    if (!p || size<46 || size!=46+4*p[44] || p[45]) return 0;
+    unsigned total=0;
+    for (unsigned i=0;i<p[44];++i) total+=p[47+4*i];
+    return total;
+  }
+  void markFound(bool ok,uint32_t n) {
+    const auto i=count();
+    if (i==1 || i==2)
+      once(i==1 ? firstFound : secondFound,ok && n<65536 ? n+1 : 0xffffffffu);
+  }
+  static int found(const uint32_t& slot) {
+    const unsigned v=read(slot);
+    return v==0xffffffffu ? -2 : int(v)-1;
+  }
+  void retryDelay(int& sec,int& us,uint32_t now) {
+    const auto end=read(firstResults);
+    if (!now || count()!=1 || !read(active) || !end || read(associateMs) ||
+        sec<0 || sec>3600 || us<0 || us>=1000000) return;
+    uint32_t empty=0;
+    if (!__atomic_compare_exchange_n(&retryAt,&empty,now,false,
+          __ATOMIC_ACQ_REL,__ATOMIC_RELAXED)) return;
+    const unsigned ms=sec*1000+us/1000;
+    __atomic_store_n(&requestedMs,ms,__ATOMIC_RELEASE);
+    // Keep the entire SDK channel list for the retry. Only shorten an exact
+    // one-second delay immediately following a valid first result, once.
+    if (sec==1 && us==0 && channel() && read(timerMs) && found(firstFound)>=0 &&
+        now-end<=50 && now-read(timerMs)<2000) {
+      sec=0;
+      us=100000;
+    }
+    __atomic_store_n(&forwardedMs,unsigned(sec*1000+us/1000),__ATOMIC_RELEASE);
+  }
+  void markAssociation(uint32_t now) {
+    if (read(firstResults) && count()==1) once(associateMs,now);
+    if (read(secondResults) && count()==2) once(secondAssociate,now);
+  }
+  void markRequest(uint32_t now) {
+    if (count()==1) once(firstRequest,now);
+    if (count()==2) once(secondRequest,now);
+  }
+  void markResults(uint32_t now) {
+    if (read(firstRequest) && count()==1) once(firstResults,now);
+    if (read(secondRequest) && count()==2) once(secondResults,now);
+  }
+  void arm() { __atomic_store_n(&active,1u,__ATOMIC_RELEASE); __atomic_store_n(&pending,saved,__ATOMIC_RELEASE); }
+  void cancel() { __atomic_store_n(&active,0u,__ATOMIC_RELEASE); __atomic_store_n(&pending,0u,__ATOMIC_RELEASE); }
   void apply(uint8_t* p,int32_t* length) {
     __atomic_fetch_add(&requests,1u,__ATOMIC_RELAXED);
     const auto ch=__atomic_exchange_n(&pending,0u,__ATOMIC_ACQ_REL);
     if (ch && length && p && narrow_scan(p,*length,ch))
       __atomic_store_n(&used,ch,__ATOMIC_RELEASE);
+    const auto i=count();
+    if (p && length && (i==1 || i==2))
+      once(i==1 ? firstChannels : secondChannels,channels(p,*length));
   }
   unsigned count() const { return __atomic_load_n(&requests,__ATOMIC_ACQUIRE); }
   unsigned channel() const { return __atomic_load_n(&used,__ATOMIC_ACQUIRE); }

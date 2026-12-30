@@ -2,6 +2,7 @@
 #include "sdk_network.h"
 #include "boot_times.h"
 #include "scan_hint.h"
+#include "join_timing.h"
 extern "C" uint32_t variant_millis();
 #include "wifi_startup.h"
 #ifdef MT7697_NETWORK_TRACE
@@ -93,6 +94,9 @@ void update_interface(void* argument) {
         dns_setserver(1, &dns2);
         netif_set_up(sta);
         netif_set_link_up(sta);
+#if defined(__arm__)
+        watchGateway(sta);
+#endif
         static_bound = true;
       }
     } else if (!dhcp_running) {

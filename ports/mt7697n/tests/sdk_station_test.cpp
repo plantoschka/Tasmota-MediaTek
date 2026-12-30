@@ -101,7 +101,54 @@ int tcpip_callback(void(*f)(void*),void* p) {
 int main(int argc,char** argv) {
   using namespace mt7697;
   {
+    ScanHint early{};
+    assert(early.scanDelay(0,100000,330)==100000);
+    early.saved=14; early.arm(); assert(early.scanDelay(0,100000,331)==100000);
+    early.saved=6; early.arm(); early.cancel(); assert(early.scanDelay(0,100000,332)==100000);
+    early.arm();
+    assert(early.scanDelay(1,100000,333)==100000 && early.scanDelay(0,0,334)==0);
+    assert(early.scanDelay(0,99999,335)==99999 && early.scanDelay(0,100000,336)==0);
+    assert(early.scanDelay(0,100000,337)==100000 && early.read(early.timerMs)==336);
+    ScanHint late{};late.saved=6;late.arm();late.apply(nullptr,nullptr);late.arm();
+    assert(late.scanDelay(0,100000,450)==100000);
+    ScanHint timing{};
+    timing.markAssociation(120);assert(!timing.read(timing.associateMs));
+    timing.markResults(100);
+    assert(!timing.read(timing.firstResults));
+    timing.apply(nullptr,nullptr); timing.markRequest(341);
+    timing.markResults(420); timing.markResults(421);
+    timing.markAssociation(430);timing.markAssociation(440);
+    assert(timing.read(timing.associateMs)==430);
+    timing.apply(nullptr,nullptr); timing.markRequest(800); timing.markResults(900);
+    assert(timing.read(timing.firstRequest)==341 && timing.read(timing.firstResults)==420);
+    ScanHint retry{};
+    retry.apply(nullptr,nullptr); retry.markRequest(300);
+    retry.apply(nullptr,nullptr); retry.markResults(600);
+    assert(!retry.read(retry.firstResults));
     uint8_t list[54]={}; list[44]=2;list[46]=1;list[47]=11;list[50]=12;list[51]=2;list[52]=1;list[53]=7;
+    for(unsigned scenario=0;scenario<10;scenario++) {
+      ScanHint x{}; x.saved=scenario==7 ? 0 : 6; x.arm();
+      if (scenario!=8) x.scanDelay(0,100000,335);
+      uint8_t copy[54];memcpy(copy,list,54);int32_t len=54;
+      x.apply(copy,&len);x.markRequest(369);x.markResults(447);
+      assert(x.firstChannels==(scenario==7 ? 13u : 1u));
+      if (scenario!=3) x.markFound(scenario!=2,scenario==9 ? 4 : 0);
+      if (scenario==1) x.cancel();
+      if (scenario==4) x.markAssociation(448);
+      int sec=1,us=scenario==5 ? 1 : 0;
+      x.retryDelay(sec,us,scenario==6 ? 498 : 450);
+      bool fast=scenario==0 || scenario==9;
+      assert(sec==(fast ? 0 : 1) && us==(fast ? 100000 : scenario==5 ? 1 : 0));
+      sec=1;us=0;x.retryDelay(sec,us,451);assert(sec==1 && us==0);
+      assert(x.found(x.firstFound)==(scenario==2 ? -2 : scenario==3 ? -1 : scenario==9 ? 4 : 0));
+      memcpy(copy,list,54);len=54;x.apply(copy,&len);
+      assert(x.secondChannels==13 && len==54 && !memcmp(copy,list,54));
+      x.markRequest(560);x.markResults(1300);x.markFound(true,3);x.markAssociation(1303);
+      assert(x.secondRequest==560 && x.secondResults==1300 && x.secondAssociate==1303);
+      assert(x.found(x.secondFound)==3);
+      x.apply(copy,&len);x.markResults(1600);x.markFound(true,2);
+      assert(x.secondResults==1300 && x.found(x.secondFound)==3);
+    }
     for(unsigned ch=0;ch<=14;ch++) {
       uint8_t copy[54];memcpy(copy,list,54);int32_t len=54;
       ScanHint h{};h.saved=ch;h.arm();h.apply(copy,&len);

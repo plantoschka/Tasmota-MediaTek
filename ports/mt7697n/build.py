@@ -262,6 +262,14 @@ def main():
         link += ["-Wl,--wrap=wifi_init", "-Wl,--wrap=lwip_tcpip_init",
                  "-Wl,--wrap=connsys_util_firmware_download",
                  "-Wl,--wrap=wifi_get_scan_param_and_channel_list",
+                 "-Wl,--wrap=wifi_scan_table_array",
+                 "-Wl,--wrap=wpa_supplicant_req_scan",
+                 "-Wl,--wrap=wpa_supplicant_associate",
+                 "-Wl,--wrap=wifi_inband_bssid", "-Wl,--wrap=wifi_inband_ssid_channel",
+                 "-Wl,--wrap=wpa_supplicant_event",
+                 "-Wl,--wrap=wpa_supplicant_get_scan_results",
+                 "-Wl,--wrap=wpa_supplicant_set_state", "-Wl,--wrap=wpa_sm_rx_eapol",
+                 "-Wl,--wrap=wifi_os_task_sleep", "-Wl,--wrap=ethernet_input",
                  "-Wl,--wrap=pbkdf2_sha1", "-Wl,--wrap=udp_input"]
         if options.network_trace:
             link += ["-Wl,--wrap=tcpip_input", "-Wl,--wrap=tcp_input"]

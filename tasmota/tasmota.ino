@@ -924,10 +924,16 @@ void loop(void) {
   if (NativeOtaBusy() && loop_sleep > 5) { loop_sleep = 5; }
   else if (NativeWifiConnecting() && loop_sleep > 20) { loop_sleep = 20; }
   // Limit extra polling to the first boot window. Keep saved Sleep unchanged.
-  if (my_sleep < 6000 && loop_sleep > 5 &&
-      (NativeWifiConnecting() || NativeBootNtpPending())) { loop_sleep = 5; }
+  const bool fastBootPoll = my_sleep < 6000 && !NativeOtaBusy() &&
+      (NativeWifiConnecting() || NativeBootNtpPending());
+  if (fastBootPoll && loop_sleep > 1) { loop_sleep = 1; }
 #endif
 
+#ifdef TASMOTA_PLATFORM_MT7697N
+  // Yield a tick even when the previous boot poll consumed its full budget.
+  if (fastBootPoll && !TasmotaGlobal.skip_sleep && loop_sleep==1) { SleepDelay(1); }
+  else
+#endif
   if (TasmotaGlobal.skip_sleep) {
     TasmotaGlobal.skip_sleep--;                    // Temporarily skip sleep to handle imminent interrupts outside interrupt handler
   } else {

@@ -5,6 +5,7 @@
 #include "ylxd01yl_clock.h"
 #include <platform/boot_times.h>
 #include <platform/scan_hint.h>
+#include <platform/join_timing.h>
 #include <platform/boot_latency.h>
 #include <platform/wifi_boot_key.h>
 #ifdef MT7697_LAMP_CEILING4
@@ -339,6 +340,20 @@ void CmndLampPowerOnMode(void) {
   }
   Response_P(PSTR("{\"LampPowerOnMode\":%u}"), Settings->lamp_power_on_mode);
 }
+void CmndLampAssoc(void) {
+  const auto& t=mt7697::joinTiming();
+  Response_P(PSTR("{\"LampAssoc\":{\"BeginMs\":%u,\"CommandMs\":%u,\"ReturnMs\":%u,"
+                  "\"DoneMs\":%u,\"EventMs\":%u,\"Path\":%u,\"Channel\":%u}}"),
+             t.get(t.begin),t.get(t.command),t.get(t.returned),t.get(t.done),
+             t.get(t.event),t.get(t.path),t.get(t.channel));
+}
+void CmndLampJoin(void) {
+  const auto& t=mt7697::joinTiming();
+  Response_P(PSTR("{\"LampJoin\":{\"AssociatedMs\":%u,\"EapolMs\":%u,\"CompletedMs\":%u,"
+                  "\"SleepStartMs\":%u,\"SleepEndMs\":%u,\"ArpTxMs\":%u,\"ArpRxMs\":%u}}"),
+             t.get(t.associated),t.get(t.eapol),t.get(t.completed),t.get(t.sleepStart),
+             t.get(t.sleepEnd),t.get(t.arpTx),t.get(t.arpRx));
+}
 void CmndLampTiming(void) {
   const auto& d=mt7697::latency();
   Response_P(PSTR("{\"LampTiming\":{\"SentMs\":%u,\"UdpMs\":%u,\"ParsedMs\":%u,\"ClosedMs\":%u,"
@@ -350,8 +365,14 @@ void CmndLampTiming(void) {
 }
 void CmndLampScan(void) {
   const auto& hint=mt7697::scanHint();
-  Response_P(PSTR("{\"LampScan\":{\"Saved\":%u,\"Tried\":%u,\"Connected\":%u,\"Requests\":%u}}"),
-             hint.saved,hint.channel(),hint.connected,hint.count());
+  Response_P(PSTR("{\"LampScan\":{\"Saved\":%u,\"Tried\":%u,\"Connected\":%u,\"Requests\":%u,\"RequestMs\":%u,\"ResultsMs\":%u,\"TimerMs\":%u,\"AssociateMs\":%u,\"Channels\":%u,\"Found\":%d,\"RetryAtMs\":%u,\"RequestedMs\":%u,\"ForwardedMs\":%u,\"Request2Ms\":%u,\"Channels2\":%u,\"Results2Ms\":%u,\"Found2\":%d,\"Associate2Ms\":%u}}"),
+             hint.saved,hint.channel(),hint.connected,hint.count(),
+             hint.read(hint.firstRequest),hint.read(hint.firstResults),
+             hint.read(hint.timerMs),hint.read(hint.associateMs),
+             hint.read(hint.firstChannels),hint.found(hint.firstFound),hint.read(hint.retryAt),
+             hint.read(hint.requestedMs),hint.read(hint.forwardedMs),hint.read(hint.secondRequest),
+             hint.read(hint.secondChannels),hint.read(hint.secondResults),hint.found(hint.secondFound),
+             hint.read(hint.secondAssociate));
 }
 void CmndLampWifi(void) {
   const auto& b=mt7697::bootTimes();
@@ -399,10 +420,10 @@ void CmndLampStatus(void) {
   if (YlxdWhiteSeen) ResponseAppend_P(PSTR(",\"FirstWhiteMs\":%u"),YlxdFirstWhiteMs);
   ResponseAppend_P(PSTR("}}"));
 }
-const char kYlxdCommands[] PROGMEM = "Lamp|Night|Status|NightLight|DayLight|PowerOnMode|NightStart|NightEnd|Clock|RtcTrust|Boot|Wifi|Scan|Timing";
+const char kYlxdCommands[] PROGMEM = "Lamp|Night|Status|NightLight|DayLight|PowerOnMode|NightStart|NightEnd|Clock|RtcTrust|Boot|Wifi|Scan|Timing|Join|Assoc";
 void (* const YlxdCommands[])(void) PROGMEM = { &CmndLampNight, &CmndLampStatus, &CmndLampNightLight,
                                                 &CmndLampDayLight, &CmndLampPowerOnMode, &CmndLampNightStart,
-                                                &CmndLampNightEnd, &CmndLampClock, &CmndLampRtcTrust, &CmndLampBoot, &CmndLampWifi, &CmndLampScan, &CmndLampTiming };
+                                                &CmndLampNightEnd, &CmndLampClock, &CmndLampRtcTrust, &CmndLampBoot, &CmndLampWifi, &CmndLampScan, &CmndLampTiming, &CmndLampJoin, &CmndLampAssoc };
 int8_t YlxdPowerOnGroup = -1;  // group to select in FUNC_PRE_INIT, -1 none
 
 bool Xlgt12(uint32_t function) {
