@@ -1,4 +1,4 @@
-# Yeelight MT7697N Tasmota Fork (`zeitautomatik`)
+# Yeelight MT7697N Tasmota Fork (`main`)
 
 Dieser Fork baut auf [`eisi484/Tasmota-MediaTek`](https://github.com/eisi484/Tasmota-MediaTek) (Branch `wohnzimmer`, Basis `6e04060fc`) auf und bündelt alle Optimierungen für den Alltag hinter normalen Wandschaltern (schneller Kaltstart < 1 s, zeitgesteuertes Tag-/Mondlicht, BLE-Auto-Off, schneller OTA-Download) für alle unterstützten Yeelight-MT7697N-Modelle in einem Repository.
 
