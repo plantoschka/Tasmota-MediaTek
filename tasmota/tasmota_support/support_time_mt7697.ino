@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #ifdef TASMOTA_PLATFORM_MT7697N
 #include <platform/ntp.h>
+#include <platform/boot_times.h>
 
 // All socket and RTC operations run on the Arduino task. DNS uses the SDK's
 // bounded blocking lookup; waiting for a UDP reply never blocks the scheduler.
@@ -37,6 +38,11 @@ void NativeNtpClose(uint32_t delay_ms) {
   NativeNtp.next = millis() + delay_ms;
 }
 
+bool NativeBootNtpPending(void) {
+  return NativeNtp.pending && !mt7697::bootTimes().sync &&
+         uint32_t(millis()-NativeNtp.started)<500;
+}
+
 void WifiPollNtp(void) {
   if (TasmotaGlobal.global_state.network_down || Rtc.user_time_entry) {
     if (NativeNtp.pending) { NativeNtpClose(0); }
@@ -61,7 +67,10 @@ void WifiPollNtp(void) {
         NativeNtpClose(3600000);
         Rtc.utc_time = seconds;
         Rtc.nanos = nanos;
+        auto& timing=mt7697::bootTimes();
+        timing.mark(timing.reply,millis());
         RtcSync("NTP");
+        timing.mark(timing.sync,millis());
       }
     }
     return;
@@ -97,6 +106,9 @@ void WifiPollNtp(void) {
     return;
   }
   NativeNtp.started = millis();
+  auto& timing=mt7697::bootTimes();
+  if (!timing.sync) ++timing.sends;
+  timing.mark(timing.sent,NativeNtp.started);
   NativeNtp.pending = true;
 }
 #endif

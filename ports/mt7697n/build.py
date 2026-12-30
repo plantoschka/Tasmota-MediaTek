@@ -258,7 +258,9 @@ def main():
         link += ["-Wl,--undefined=mt7697_platform_link_check"]
     if options.platform:
         link += ["-T" + (HERE / "boot_retention.ld").as_posix()]
-        link += ["-Wl,--wrap=wifi_init"]
+        link += ["-Wl,--wrap=wifi_init", "-Wl,--wrap=lwip_tcpip_init",
+                 "-Wl,--wrap=connsys_util_firmware_download",
+                 "-Wl,--wrap=wifi_get_scan_param_and_channel_list"]
         if options.network_trace:
             link += ["-Wl,--wrap=tcpip_input", "-Wl,--wrap=tcp_input"]
         link += ["-Wl,--undefined=mt7697_ota_link_check"]

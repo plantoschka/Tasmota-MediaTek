@@ -23,6 +23,7 @@ void dns_setserver(uint8_t numdns, const ip_addr_t* dnsserver);
 struct dhcp { unsigned state, tries; };
 struct netif { ip_addr_t ip_addr, netmask, gw; bool link, up, lease; struct dhcp* dhcp; };
 typedef int sys_sem_t;
+struct lwip_tcpip_config_t { uint8_t placeholder; };
 void init_global_connsys();
 bool wifi_ready();
 int wifi_config_set_radio(uint8_t);

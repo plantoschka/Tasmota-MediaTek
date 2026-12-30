@@ -15,6 +15,7 @@
 TSettings settings{};
 TSettings* Settings = &settings;
 struct {
+  unsigned save_data_counter=0;
   struct { bool wifi_down = true, network_down = true; } global_state;
   struct { bool wifi_connected = false, wifi_disconnected = false; } rules_flag;
 } TasmotaGlobal;
@@ -125,10 +126,12 @@ int main() {
   assert(mt7697::configured_static_ip.dns2 == 0x08080808u);
   assert(NativeWifiConnecting());
   // Fast poll brings station online immediately without waiting for 1 Hz WifiCheck.
+  mt7697::scanHint().connected=11; Settings->save_data=1;
   now = 1000;
   driver.connected = true;
   NativeWifiFastPoll();
   assert(!NativeWifiConnecting() && Wifi.status == WL_CONNECTED && !TasmotaGlobal.global_state.network_down);
+  assert(Settings->wifi_channel==11 && TasmotaGlobal.save_data_counter==2);
   // Static IP settings must not be overwritten by WiFi.gatewayIP()/DHCP mirror.
   assert(Settings->ipv4_address[1] == 0x0114A8C0u && Settings->ipv4_address[4] == 0x08080808u);
   WifiShutdown(false);

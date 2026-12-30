@@ -403,7 +403,12 @@ int main() {
     auto frame=[](){Xlgt12(FUNC_SET_CHANNELS);now+=600;Xlgt12(FUNC_LOOP);};
     Light.power=kAllOn;boot(REASON_DEFAULT_RST);frame();
     assert(YlxdPending && Settings->lamp_night && duties[31] && !duties[32] && !duties[33]);
+    mt7697::bootTimes()={};
     Rtc.utc_time=1704103200;RtcTime={true,11,0};Xlgt12(FUNC_LOOP);frame();
+    assert(mt7697::bootTimes().decision && mt7697::bootTimes().firstDay);
+    assert(mt7697::bootTimes().settled>=mt7697::bootTimes().decision);
+    CmndLampWifi();assert(response.find("\"RadioLoadEndMs\":")!=std::string::npos && response.substr(response.size()-2)=="}}");
+    CmndLampBoot();assert(response.find("\"DecisionMs\":")!=std::string::npos);
     assert(!YlxdPending && !Settings->lamp_night && !duties[31] && YlxdClock.written);
     CmndLampClock();assert(response.find("\"Written\":1")!=std::string::npos);
     RtcTime={true,22,0};Xlgt12(FUNC_LOOP);assert(!Settings->lamp_night);

@@ -3,6 +3,8 @@
 #define XLGT_12 12
 #include "ylxd01yl_fade.h"
 #include "ylxd01yl_clock.h"
+#include <platform/boot_times.h>
+#include <platform/scan_hint.h>
 #ifdef MT7697_LAMP_CEILING4
 #include "ylxd01yl_ambient.h"
 #endif
@@ -51,6 +53,12 @@ bool YlxdApply(void) {
   if (ok && !YlxdWhiteSeen && (Settings->lamp_night ? duty.night : (duty.warm | duty.cold))) {
     YlxdFirstWhiteMs=millis();
     YlxdWhiteSeen=true;
+  }
+  if (ok && (Settings->lamp_night ? duty.night : (duty.warm | duty.cold))) {
+    auto& timing=mt7697::bootTimes();
+    auto& first=Settings->lamp_night ? timing.firstNight : timing.firstDay;
+    if (!first) first=(timing.firstNight || timing.firstDay) ? millis() : YlxdFirstWhiteMs;
+    if (timing.decision && !timing.settled && !YlxdFade.active()) timing.settled=millis();
   }
   if (!ok) {
     YlxdReady = false;
@@ -109,7 +117,12 @@ void YlxdClockPoll(void) {
   if (!RtcTime.valid) return;
   if (YlxdClock.ready && !YlxdClock.firstSync) YlxdClock.compare(Rtc.utc_time);
   if (YlxdPending && YlxdWhitePower()) {
-    YlxdSwitchGroup(YlxdScheduledNight(),true);
+    const bool night=YlxdScheduledNight();
+    auto& timing=mt7697::bootTimes();
+    timing.mark(timing.decision,millis());
+    if (night==bool(Settings->lamp_night) && !YlxdFade.active() && YlxdWhiteSeen)
+      timing.mark(timing.settled,millis());
+    YlxdSwitchGroup(night,true);
   }
 }
 void CmndLampClock(void) {
@@ -324,6 +337,30 @@ void CmndLampPowerOnMode(void) {
   }
   Response_P(PSTR("{\"LampPowerOnMode\":%u}"), Settings->lamp_power_on_mode);
 }
+void CmndLampScan(void) {
+  const auto& hint=mt7697::scanHint();
+  Response_P(PSTR("{\"LampScan\":{\"Saved\":%u,\"Tried\":%u,\"Connected\":%u,\"Requests\":%u}}"),
+             hint.saved,hint.channel(),hint.connected,hint.count());
+}
+void CmndLampWifi(void) {
+  const auto& b=mt7697::bootTimes();
+  Response_P(PSTR("{\"LampWifi\":{\"StartMs\":%u,\"SdkStartMs\":%u,\"RadioLoadStartMs\":%u,"
+                  "\"RadioLoadEndMs\":%u,\"SdkEndMs\":%u,\"TcpStartMs\":%u,\"TcpEndMs\":%u,"
+                  "\"ReadyMs\":%u,\"ModeMs\":%u,\"InterfaceMs\":%u,\"SecurityMs\":%u,"
+                  "\"CredentialsMs\":%u,\"JoinIssuedMs\":%u,\"LinkMs\":%u,\"IpReadyMs\":%u,"
+                  "\"Preload\":%u,\"FallbackMs\":%u,\"RetryJoinMs\":%u}}"),
+      b.wifi,b.sdkStart,b.firmwareStart,b.firmwareEnd,b.sdkEnd,b.tcpStart,b.tcpEnd,
+      b.ready,b.mode,b.iface,b.security,b.credentials,b.scan,b.link,b.ip,b.preload,b.fallback,b.retryJoin);
+}
+void CmndLampBoot(void) {
+  const auto& b=mt7697::bootTimes();
+  Response_P(PSTR("{\"LampBoot\":{\"FirstWhiteMs\":%u,\"WifiStartMs\":%u,\"JoinIssuedMs\":%u,"
+                  "\"LinkMs\":%u,\"IpReadyMs\":%u,\"NtpSentMs\":%u,\"NtpReplyMs\":%u,"
+                  "\"SyncMs\":%u,\"NtpSends\":%u,\"FirstNightMs\":%u,\"FirstDayMs\":%u,"
+                  "\"DecisionMs\":%u,\"SettledMs\":%u}}"),
+      YlxdFirstWhiteMs,b.wifi,b.scan,b.link,b.ip,b.sent,b.reply,b.sync,b.sends,
+      b.firstNight,b.firstDay,b.decision,b.settled);
+}
 void CmndLampStatus(void) {
   ylxd01yl::PwmStatus state;
   const bool ok = YlxdPwm.status(state);
@@ -349,10 +386,10 @@ void CmndLampStatus(void) {
   if (YlxdWhiteSeen) ResponseAppend_P(PSTR(",\"FirstWhiteMs\":%u"),YlxdFirstWhiteMs);
   ResponseAppend_P(PSTR("}}"));
 }
-const char kYlxdCommands[] PROGMEM = "Lamp|Night|Status|NightLight|DayLight|PowerOnMode|NightStart|NightEnd|Clock|RtcTrust";
+const char kYlxdCommands[] PROGMEM = "Lamp|Night|Status|NightLight|DayLight|PowerOnMode|NightStart|NightEnd|Clock|RtcTrust|Boot|Wifi|Scan";
 void (* const YlxdCommands[])(void) PROGMEM = { &CmndLampNight, &CmndLampStatus, &CmndLampNightLight,
                                                 &CmndLampDayLight, &CmndLampPowerOnMode, &CmndLampNightStart,
-                                                &CmndLampNightEnd, &CmndLampClock, &CmndLampRtcTrust };
+                                                &CmndLampNightEnd, &CmndLampClock, &CmndLampRtcTrust, &CmndLampBoot, &CmndLampWifi, &CmndLampScan };
 int8_t YlxdPowerOnGroup = -1;  // group to select in FUNC_PRE_INIT, -1 none
 
 bool Xlgt12(uint32_t function) {

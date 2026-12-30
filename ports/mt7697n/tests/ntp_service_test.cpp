@@ -79,6 +79,8 @@ int main() {
   WifiPollNtp();
   assert(NativeNtp.pending && NativeNtp.udp.open && NativeNtp.udp.sends == 1);
   assert(NativeNtp.udp.tx.size() == 48 && NativeNtp.udp.tx[0] == 0x23);
+  assert(NativeBootNtpPending() && mt7697::bootTimes().sent==100);
+  now+=5;
   reply(); NativeNtp.udp.source = 99;
   WifiPollNtp(); assert(!syncs && NativeNtp.pending);
   NativeNtp.udp.source = 42; NativeNtp.udp.port = 80;
@@ -88,6 +90,8 @@ int main() {
   reply(); WifiPollNtp();
   assert(syncs == 1 && Rtc.utc_time == 1700000000UL);
   assert(!NativeNtp.pending && !NativeNtp.udp.open);
+  assert(mt7697::bootTimes().reply==105 && mt7697::bootTimes().sync==105);
+  assert(!NativeBootNtpPending() && mt7697::bootTimes().sends==1);
   now += 3599999;
   WifiPollNtp(); assert(NativeNtp.udp.sends == 1);
   now++;

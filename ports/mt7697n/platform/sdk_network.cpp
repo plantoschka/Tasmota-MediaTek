@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sdk_network.h"
+#include "boot_times.h"
+#include "scan_hint.h"
+extern "C" uint32_t variant_millis();
 #include "wifi_startup.h"
 #ifdef MT7697_NETWORK_TRACE
 #include "rx_trace.h"
@@ -17,11 +20,32 @@ extern "C" {
 #include <lwip/dns.h>
 }
 
+// Observe synchronous SDK calls from the Arduino task, preserving arguments
+// and return codes. No logging, blocking or access to the radio event callback.
+extern "C" {
+int32_t __real_connsys_util_firmware_download(void);
+int32_t __wrap_connsys_util_firmware_download(void) {
+  auto& b=mt7697::bootTimes();
+  b.mark(b.firmwareStart,variant_millis());
+  const int32_t result=__real_connsys_util_firmware_download();
+  b.mark(b.firmwareEnd,variant_millis());
+  return result;
+}
+void __real_lwip_tcpip_init(lwip_tcpip_config_t*,uint8_t);
+void __wrap_lwip_tcpip_init(lwip_tcpip_config_t* config,uint8_t mode) {
+  auto& b=mt7697::bootTimes();
+  b.mark(b.tcpStart,variant_millis());
+  __real_lwip_tcpip_init(config,mode);
+  b.mark(b.tcpEnd,variant_millis());
+}
+}
 namespace mt7697 {
 namespace {
 SdkNetworkDriver station_driver;
 Network station_network(station_driver);
 bool started = false;
+bool first_attempt=true,preload_pending=false;
+uint32_t preload_since=0;
 bool ip_ready_notified = false;
 StaticIpConfig configured_static_ip{};
 // Owned by the TCP/IP task, independently of the SDK's netif link flag.
@@ -143,10 +167,19 @@ void station_set_static_ip(const StaticIpConfig& config) {
 }
 
 bool station_start(const char* ssid, const char* password) {
+  BootTimes::mark(bootTimes().wifi,variant_millis());
   const bool initialized = wifi_ready();
   started = false;
   ip_ready_notified = false;
+  scanHint().cancel();
+  const bool try_preload=first_attempt && !initialized && configured_static_ip.ip && password[0];
+  first_attempt=false;
+  preload_pending=false;
+  if (try_preload) stage_station(ssid,password);
   init_global_connsys();
+  const bool preloaded=try_preload && finish_station_stage();
+  auto& b=bootTimes();
+  b.mark(b.ready,variant_millis());
   // The Arduino BSP initializes this to STATIC. That makes the supplicant
   // release radio acquisition privilege before DHCP has received its offer.
   // Keep the driver in DHCP mode and signal IP-ready only after a bound lease
@@ -154,6 +187,7 @@ bool station_start(const char* ssid, const char* password) {
   if (wifi_config_set_ip_mode(STA_IP_MODE_DHCP) < 0) return false;
   uint8_t mode = WIFI_MODE_STA_ONLY;
   if (wifi_config_get_opmode(&mode) < 0) return false;
+  b.mark(b.mode,variant_millis());
   // Preserve the setup AP while explicitly testing new station credentials.
   // Outside a trial the manager uses AP-only, with no station scan retries.
   if (mode == WIFI_MODE_AP_ONLY &&
@@ -164,19 +198,44 @@ bool station_start(const char* ssid, const char* password) {
   // rejects mode 3. A fresh initialization has no association to disconnect.
   if ((initialized && wifi_connection_disconnect_ap() < 0) ||
       !interface_request(false, true)) return false;
+  b.mark(b.iface,variant_millis());
+  if (preloaded && mode==WIFI_MODE_STA_ONLY) {
+    b.preload=1;
+    if (wifi_config_set_security_mode(WIFI_PORT_STA,WIFI_AUTH_MODE_WPA2_PSK,
+                                     WIFI_ENCRYPT_TYPE_AES_ENABLED)>=0) {
+      b.mark(b.security,variant_millis());
+      scanHint().arm();
+      if (wifi_config_reload_setting()>=0) {
+        preload_since=variant_millis();
+        b.mark(b.scan,preload_since);
+        preload_pending=true;
+        started=true;
+        return true;
+      }
+    }
+    scanHint().cancel();
+    b.mark(b.fallback,variant_millis());
+  }
   const bool secured = password[0] != '\0';
   if (wifi_config_set_ssid(WIFI_PORT_STA,
           reinterpret_cast<uint8_t*>(const_cast<char*>(ssid)), strlen(ssid)) < 0 ||
       wifi_config_set_security_mode(WIFI_PORT_STA,
           secured ? WIFI_AUTH_MODE_WPA2_PSK : WIFI_AUTH_MODE_OPEN,
-          secured ? WIFI_ENCRYPT_TYPE_AES_ENABLED : WIFI_ENCRYPT_TYPE_WEP_DISABLED) < 0 ||
-      (secured && wifi_config_set_wpa_psk_key(WIFI_PORT_STA,
-          reinterpret_cast<uint8_t*>(const_cast<char*>(password)), strlen(password)) < 0) ||
-      wifi_config_reload_setting() < 0) return false;
+          secured ? WIFI_ENCRYPT_TYPE_AES_ENABLED : WIFI_ENCRYPT_TYPE_WEP_DISABLED) < 0) return false;
+  b.mark(b.security,variant_millis());
+  if (secured && wifi_config_set_wpa_psk_key(WIFI_PORT_STA,
+          reinterpret_cast<uint8_t*>(const_cast<char*>(password)), strlen(password)) < 0) return false;
+  b.mark(b.credentials,variant_millis());
+  if (wifi_config_reload_setting() < 0) return false;
+  const uint32_t issued=variant_millis();
+  b.mark(b.scan,issued);
+  if (b.fallback) b.mark(b.retryJoin,issued);
   started = true;
   return true;
 }
 bool station_stop() {
+  scanHint().cancel();
+  preload_pending=false;
   started = false;
   ip_ready_notified = false;
   if (!wifi_ready()) return true;
@@ -191,6 +250,7 @@ bool station_online() {
   uint8_t link = 0;
   const bool connected = wifi_connection_get_link_status(&link) >= 0 &&
       link == WIFI_STATUS_LINK_CONNECTED;
+  if (connected && !bootTimes().link) bootTimes().link=variant_millis();
   bool online = false;
   if (!interface_request(connected, false, &online) || !online) {
     ip_ready_notified = false;
@@ -202,6 +262,11 @@ bool station_online() {
     network_trace_printf("NET: station lease bound, radio IP-ready result=%d\n",result);
 #endif
     if (result < 0) return false;
+    BootTimes::mark(bootTimes().ip,variant_millis());
+    preload_pending=false;
+    scanHint().cancel();
+    uint8_t ch=0;
+    scanHint().connected=(wifi_config_get_channel(WIFI_PORT_STA,&ch)>=0 && ch>=1 && ch<=13) ? ch : 0;
     ip_ready_notified = true;
   }
   return true;
@@ -215,5 +280,11 @@ bool SdkNetworkDriver::start(const char* ssid, const char* password) {
   return station_start(ssid, password);
 }
 bool SdkNetworkDriver::stop() { return station_stop(); }
+bool SdkNetworkDriver::retry_normal(uint32_t now) {
+  if (!preload_pending || uint32_t(now-preload_since)<5000) return false;
+  preload_pending=false;
+  BootTimes::mark(bootTimes().fallback,now);
+  return true;
+}
 bool SdkNetworkDriver::online() { return station_online(); }
 }

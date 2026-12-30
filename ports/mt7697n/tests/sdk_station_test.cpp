@@ -4,6 +4,10 @@
 #include <cstring>
 #include <string>
 #include "../platform/sdk_network.h"
+#include "../platform/boot_times.h"
+#include "../platform/scan_hint.h"
+static uint32_t tick=10;
+extern "C" uint32_t variant_millis(){ return tick++; }
 #include <LWiFi.h>
 static netif iface{};
 static bool initialized=false, tcpip=false, missing=false;
@@ -15,7 +19,11 @@ static int driver_ip_mode=0,ready_calls=0,ready_result=0;
 static std::string sequence;
 static ip_addr_t dns_servers[2] = {{0x01B2A8C0u}, {0u}};
 static int operation(char code) { sequence+=code; return ++calls==fail_call ? -1 : 0; }
-namespace mt7697 { bool apply_setup_ap() {
+namespace mt7697 {
+static bool staged=false;
+void stage_station(const char*,const char*) {staged=true;}
+bool finish_station_stage() {bool value=staged;staged=false;return value;}
+bool apply_setup_ap() {
   assert(radio_mode==WIFI_MODE_REPEATER);return operation('P')>=0;
 }
 void report_network_rx() {}
@@ -28,7 +36,18 @@ void dns_setserver(uint8_t numdns, const ip_addr_t* dnsserver) {
   assert(tcpip);
   if (numdns < 2) dns_servers[numdns] = dnsserver ? *dnsserver : zero_ip;
 }
-void init_global_connsys() { initialized=true; }
+int32_t __wrap_connsys_util_firmware_download();
+int32_t __real_connsys_util_firmware_download() {return -3;}
+void __wrap_lwip_tcpip_init(lwip_tcpip_config_t*,uint8_t);
+static lwip_tcpip_config_t tcp_settings;
+void __real_lwip_tcpip_init(lwip_tcpip_config_t* c,uint8_t m) {assert(c==&tcp_settings && m==1);}
+void init_global_connsys() {
+  if (!initialized) {
+    assert(__wrap_connsys_util_firmware_download()==-3);
+    __wrap_lwip_tcpip_init(&tcp_settings,1);
+  }
+  initialized=true;
+}
 bool wifi_ready() { return initialized; }
 int wifi_config_set_ip_mode(uint8_t mode) {
   assert(mode==STA_IP_MODE_DHCP);
@@ -79,8 +98,47 @@ int tcpip_callback(void(*f)(void*),void* p) {
   tcpip=true;f(p);tcpip=false;return 0;
 }
 }
-int main() {
+int main(int argc,char** argv) {
   using namespace mt7697;
+  {
+    uint8_t list[54]={}; list[44]=2;list[46]=1;list[47]=11;list[50]=12;list[51]=2;list[52]=1;list[53]=7;
+    for(unsigned ch=0;ch<=14;ch++) {
+      uint8_t copy[54];memcpy(copy,list,54);int32_t len=54;
+      ScanHint h{};h.saved=ch;h.arm();h.apply(copy,&len);
+      if (ch>=1 && ch<=13) {
+        assert(len==50 && copy[44]==1 && copy[46]==ch && copy[47]==1);
+        assert(copy[48]==(ch>=12) && copy[49]==(ch>=12 ? 7 : 0));
+      } else assert(len==54 && !memcmp(copy,list,54));
+      memcpy(copy,list,54);len=54;h.apply(copy,&len);
+      assert(len==54 && !memcmp(copy,list,54) && h.count()==2);
+    }
+    for(int32_t len=0;len<54;len++) assert(!narrow_scan(list,len,11));
+    int32_t len=54;list[45]=1;assert(!narrow_scan(list,len,11));list[45]=0;
+    list[47]=10;assert(!narrow_scan(list,len,11));
+    list[47]=12;assert(!narrow_scan(list,len,12));
+  }
+  if (argc>1) {
+    scanHint().saved=11;
+    const bool fail=std::string(argv[1])=="reject";
+    const bool timeout=std::string(argv[1])=="timeout";
+    station_set_static_ip({0x9814A8C0u,0x0114A8C0u,0x00FFFFFFu,0,0});
+    if (fail) fail_call=3;
+    assert(station().begin("router","password",tick));
+    const auto& b=bootTimes();
+    assert(scanHint().pending==(fail ? 0u : 11u));
+    assert(b.preload==1 && sequence==(fail ? "IARSAKR" : "IAR"));
+    if (timeout) {
+      station().poll(b.scan+4999);assert(!b.fallback);
+      station().poll(b.scan+5000);assert(b.fallback && b.retryJoin && sequence=="IARIDSAKR");
+    }
+    link_status=1;station().poll(tick);
+    assert(station().state()==NetworkState::Online && ready_calls==1 && !dhcp_calls);
+    assert(bool(b.fallback)==(fail || timeout));
+    assert(!scanHint().pending && scanHint().connected==1);
+    assert(station().stop());sequence.clear();
+    assert(station().begin("router","password",tick) && sequence=="IDSAKR");
+    return 0;
+  }
   assert(station_stop()); // no radio call before initialization
   assert(sequence.empty());
   assert(station_start("router","password"));assert(sequence=="ISAKR");
@@ -91,8 +149,14 @@ int main() {
   assert(ready_calls==0); // association/discovery is not IP-ready
   iface.ip_addr.addr=123;iface.lease=true;assert(station_online());
   assert(ready_calls==1);assert(station_online() && ready_calls==1);
+  const auto& b=bootTimes();
+  assert(b.wifi==10 && b.firmwareStart==11 && b.firmwareEnd==12);
+  assert(b.tcpStart==13 && b.tcpEnd==14 && b.ready==15 && b.mode==16);
+  assert(b.iface==17 && b.security==18 && b.credentials==19);
+  assert(b.scan==20 && b.link==21 && b.ip==22);
   // New credentials never inherit a previous lease, even for the same SSID.
   assert(station_start("router","wrong-pass"));assert(!station_online());
+  assert(b.wifi==10 && b.ready==15 && b.credentials==19 && b.scan==20);
   assert(iface.ip_addr.addr==0 && !iface.lease);
   link_status=1;assert(!station_online());iface.ip_addr.addr=456;iface.lease=true;
   assert(station_online());link_status=0;assert(!station_online());

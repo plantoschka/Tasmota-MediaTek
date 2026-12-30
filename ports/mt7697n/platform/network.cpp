@@ -74,6 +74,12 @@ void Network::poll(uint32_t now) {
     retry_ms_ = 5000;
     return;
   }
+  // Only the SDK's first preloaded attempt can request one normal retry.
+  // start() reuses validated credentials and the driver's regular disconnect.
+  if (state_==NetworkState::Connecting && driver_.retry_normal(now)) {
+    start(now);
+    return;
+  }
   const bool timed_out = state_ == NetworkState::Connecting &&
                         static_cast<uint32_t>(now - since_) >= 30000;
   if (state_ == NetworkState::Online || timed_out) {

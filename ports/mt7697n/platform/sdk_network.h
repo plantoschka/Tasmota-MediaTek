@@ -54,5 +54,6 @@ class SdkNetworkDriver final : public NetworkDriver {
   bool start(const char* ssid, const char* password) override;
   bool stop() override;
   bool online() override;
+  bool retry_normal(uint32_t now) override;
 };
 }

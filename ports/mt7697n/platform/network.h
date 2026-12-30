@@ -12,6 +12,7 @@ class NetworkDriver {
   virtual ~NetworkDriver() = default;
   virtual bool start(const char* ssid, const char* password) = 0;
   virtual bool stop() = 0;
+  virtual bool retry_normal(uint32_t) { return false; }
   virtual bool online() = 0;  // Requires association AND an IP address.
 };
 

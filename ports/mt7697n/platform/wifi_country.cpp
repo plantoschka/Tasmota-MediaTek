@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../port_config.h"
 #include "wifi_startup.h"
+#include "boot_times.h"
+extern "C" uint32_t variant_millis();
 #include <string.h>
 extern "C" {
 #include <wifi_api.h>
@@ -9,8 +11,24 @@ extern "C" {
 namespace {
 wifi_ap_config_t startup_ap;
 bool startup_ap_pending=false;
+const char* staged_ssid=nullptr;
+const char* staged_password=nullptr;
+bool stage_used=false;
 }
 namespace mt7697 {
+void stage_station(const char* ssid,const char* password) {
+  staged_ssid=nullptr;staged_password=nullptr;stage_used=false;
+  if (startup_ap_pending || !ssid || !password) return;
+  const auto sl=strlen(ssid),pl=strlen(password);
+  if (!sl || sl>32 || pl<8 || pl>63) return;
+  staged_ssid=ssid;
+  staged_password=password;
+}
+bool finish_station_stage() {
+  const bool used=stage_used;
+  stage_station(nullptr,nullptr);
+  return used;
+}
 bool prepare_setup_ap(const char* ssid,const char* password,unsigned channel) {
   const size_t sl=strlen(ssid),pl=strlen(password);
   if (!sl || sl>32 || (pl && (pl<8 || pl>63)) || channel<1 || channel>13) return false;
@@ -52,7 +70,29 @@ void __wrap_wifi_init(wifi_config_t* config, wifi_config_ext_t* extended) {
     native.ap_hidden_ssid_enable_present=1;
     native.ap_hidden_ssid_enable=0;
     startup_ap_pending=false;
+  } else if (staged_ssid && config->opmode==WIFI_MODE_STA_ONLY) {
+    auto& sta=config->sta_config;
+    sta={};
+    sta.ssid_length=strlen(staged_ssid);
+    sta.password_length=strlen(staged_password);
+    memcpy(sta.ssid,staged_ssid,sta.ssid_length);
+    memcpy(sta.password,staged_password,sta.password_length);
+    // Let station_start enforce WPA2/AES and IP mode before association.
+    native.sta_auto_connect_present=1;
+    native.sta_auto_connect=0;
+    stage_used=true;
   }
+  staged_ssid=nullptr;
+  staged_password=nullptr;
+  auto& b=mt7697::bootTimes();
+  b.mark(b.sdkStart,variant_millis());
   __real_wifi_init(config, &native);
+  b.mark(b.sdkEnd,variant_millis());
+  if (stage_used) {
+    // The SDK copies sta_config synchronously. Clear the BSP scratch buffer.
+    volatile uint8_t* scratch=config->sta_config.password;
+    for (size_t i=0;i<sizeof(config->sta_config.password);++i) scratch[i]=0;
+    config->sta_config.password_length=0;
+  }
 }
 }

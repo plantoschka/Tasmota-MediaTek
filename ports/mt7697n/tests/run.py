@@ -84,6 +84,8 @@ if __name__ == "__main__":
                         str(HERE / "sdk_station_test.cpp"), str(PORT / "platform/sdk_network.cpp"),
                         str(PORT / "platform/network.cpp"), "-o", str(executable)], check=True)
         subprocess.run([str(executable)], check=True)
+        for scenario in ("success", "reject", "timeout"):
+            subprocess.run([str(executable), scenario], check=True)
     executable = output / "wifi-country.exe"
     subprocess.run([options.cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                     "-I" + str(HERE / "country_fakes"),

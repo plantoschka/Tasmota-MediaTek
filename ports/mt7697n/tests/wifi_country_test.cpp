@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../port_config.h"
+#include "../platform/boot_times.h"
+extern "C" uint32_t variant_millis(){static uint32_t n=1;return n++;}
 #include "../platform/wifi_startup.h"
 #include <assert.h>
 #include <string.h>
@@ -9,6 +11,7 @@ extern "C" {
 void __wrap_wifi_init(wifi_config_t*, wifi_config_ext_t*);
 static wifi_config_t* captured_config;
 static wifi_config_ext_t captured;
+static wifi_sta_config_t seen;
 static wifi_ap_config_t applied;
 static int calls=0,fail_call=0;
 int wifi_config_set_ssid(uint8_t port,uint8_t* ssid,uint8_t length) {
@@ -28,7 +31,7 @@ int wifi_config_set_wpa_psk_key(uint8_t port,uint8_t* password,uint8_t length) {
 }
 void __real_wifi_init(wifi_config_t* config, wifi_config_ext_t* extended) {
   captured_config = config;
-  captured = *extended;
+  captured = *extended;seen=config->sta_config;
 }
 }
 int main() {
@@ -47,6 +50,7 @@ int main() {
   assert(captured.sta_auto_connect_present == 1 && captured.sta_auto_connect == 0);
   assert(!memcmp(&original, &extended, sizeof(extended)));
   __wrap_wifi_init(&config, nullptr);
+  assert(mt7697::bootTimes().sdkStart==1 && mt7697::bootTimes().sdkEnd==2);
   assert(captured.country_code_present == 1 && !captured.sta_auto_connect_present);
   assert(!memcmp(captured.country_code, mt7697::wifi_country, 3));
   assert(!mt7697::prepare_setup_ap("", "", 1));
@@ -76,5 +80,20 @@ int main() {
   fail_call=0;calls=0;
   assert(mt7697::prepare_setup_ap("open","",6) && mt7697::apply_setup_ap());
   assert(calls==3 && applied.auth_mode==WIFI_AUTH_MODE_OPEN && applied.channel==6);
+  __wrap_wifi_init(&config,&extended);assert(config.opmode==WIFI_MODE_AP_ONLY);
+  config={};config.opmode=1;
+  mt7697::stage_station("router","password");
+  __wrap_wifi_init(&config,nullptr);
+  assert(mt7697::finish_station_stage() && !mt7697::finish_station_stage());
+  assert(captured.sta_auto_connect_present && !captured.sta_auto_connect);
+  assert(seen.ssid_length==6 && !memcmp(seen.ssid,"router",6));
+  assert(seen.password_length==8 && !memcmp(seen.password,"password",8));
+  for (auto v:config.sta_config.password) assert(!v);
+  assert(!config.sta_config.password_length);
+  mt7697::stage_station("router","short");__wrap_wifi_init(&config,nullptr);
+  assert(!mt7697::finish_station_stage());
+  mt7697::stage_station("router","password");
+  assert(mt7697::prepare_setup_ap("lamp","",6));__wrap_wifi_init(&config,nullptr);
+  assert(!mt7697::finish_station_stage() && config.opmode==WIFI_MODE_AP_ONLY);
   puts("Wi-Fi country tests passed: override before SDK init, other options preserved");
 }

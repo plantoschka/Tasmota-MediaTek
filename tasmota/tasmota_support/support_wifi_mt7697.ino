@@ -6,6 +6,7 @@
 #include <platform/network.h>
 #include <utility/wl_definitions.h>
 #include <platform/sdk_network.h>
+#include <platform/scan_hint.h>
 
 void WifiSetState(uint8_t state) {
   if (state == TasmotaGlobal.global_state.wifi_down) {
@@ -76,6 +77,7 @@ void WifiConnect(void) {
 #ifdef USE_WEBSERVER
   NativeWifiRegisterFailureHandler();
 #endif
+  mt7697::scanHint().saved=Settings->wifi_channel;
   mt7697::station_set_static_ip(static_ip);
   if (!mt7697::station().begin(ssid, password, millis())) {
     mt7697::station_set_static_ip({});
@@ -102,6 +104,11 @@ void WifiCheckIp(void) {
   }
 #endif
   const bool online = mt7697::station().state() == mt7697::NetworkState::Online;
+  if (online && Wifi.status != WL_CONNECTED && mt7697::scanHint().connected &&
+      Settings->wifi_channel!=mt7697::scanHint().connected) {
+    Settings->wifi_channel=mt7697::scanHint().connected;
+    if (Settings->save_data) TasmotaGlobal.save_data_counter=2;
+  }
   if (online && Wifi.status != WL_CONNECTED && Settings->ipv4_address[0] == 0) {
     // Mirror the DHCP lease like the ESP core does, for Status 5 and the info page.
     Settings->ipv4_address[1] = (uint32_t)WiFi.gatewayIP();

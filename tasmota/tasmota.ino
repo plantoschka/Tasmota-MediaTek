@@ -914,6 +914,9 @@ void loop(void) {
   // mutating Settings->sleep or TasmotaGlobal.sleep.
   if (NativeOtaBusy() && loop_sleep > 5) { loop_sleep = 5; }
   else if (NativeWifiConnecting() && loop_sleep > 20) { loop_sleep = 20; }
+  // Limit extra polling to the first boot window. Keep saved Sleep unchanged.
+  if (my_sleep < 6000 && loop_sleep > 5 &&
+      (NativeWifiConnecting() || NativeBootNtpPending())) { loop_sleep = 5; }
 #endif
 
   if (TasmotaGlobal.skip_sleep) {
