@@ -1,9 +1,9 @@
 # Tasmota-MediaTek
 
-> **Fork (`zeitautomatik`):** Persönlicher Multi-Lamp-Fork für Yeelight **Ceiling 1 (`YLXD01YL`)**, **Ceiling 3** und **Ceiling 4** mit Zeitautomatik (Modus 3/4 + `LampStartupWait`), < 1 s Kaltstart (107 ms TCMRAM-PBKDF2, Single-Channel-Scan), BLE-Auto-Off und schnellem OTA.  
-> - **Fork-Dokumentation & Build/Release-Anleitung:** [ports/mt7697n/README-zeitautomatik.md](ports/mt7697n/README-zeitautomatik.md)  
-> - **Fertige OTA-Pakete (für bereits migrierte Lampen):** [GitHub Releases](https://github.com/plantoschka/Tasmota-MediaTek/releases)  
-> - **Erst-Migration von Stock-Firmware per WLAN-OTA (inkl. Ceiling 1 `2.0.6_0193`):** [plantoschka/yeelight-mt7697-tasmota-migration](https://github.com/plantoschka/yeelight-mt7697-tasmota-migration)
+> **All-in-One-Fork (`zeitautomatik`):** Zentrales Repo für Yeelight **Ceiling 1 (`YLXD01YL`)**, **Ceiling 3** und **Ceiling 4** – inklusive WLAN-Erst-Migration ab Werk **und** optimierter Tasmota-Firmware (< 1 s Kaltstart, 107 ms TCMRAM-PBKDF2, Zeitautomatik Modus 3/4 + `LampStartupWait`, BLE-Auto-Off, schnelles OTA).  
+> - **1. Erst-Migration von Stock-Firmware per WLAN-OTA (inkl. Ceiling 1 `2.0.6_0193`, ohne UART):** [migration/README.md](migration/README.md)  
+> - **2. Firmware-Dokumentation & Multi-Lamp-Build:** [ports/mt7697n/README-zeitautomatik.md](ports/mt7697n/README-zeitautomatik.md)  
+> - **3. Fertige OTA-Pakete (für bereits migrierte Lampen):** [GitHub Releases](https://github.com/plantoschka/Tasmota-MediaTek/releases)
 
 ---
 
