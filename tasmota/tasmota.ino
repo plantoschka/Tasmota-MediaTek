@@ -800,6 +800,17 @@ void SleepSkip(void) {
 void SleepDelay(uint32_t mseconds) {
   if (!TasmotaGlobal.backlog_nodelay && mseconds) {
     uint32_t wait = millis() + mseconds;
+#ifdef TASMOTA_PLATFORM_MT7697N
+    // No MT7697N driver implements FUNC_SLEEP_LOOP. Sleep in <=8 ms chunks
+    // (safe for the 128-byte UART RX buffer at 115200 baud) instead of 1 kHz polling.
+    while (!TasmotaGlobal.skip_sleep &&
+           !TimeReached(wait) &&
+           !Serial.available()) {
+      const int32_t remaining = int32_t(wait - millis());
+      if (remaining <= 0) { break; }
+      delay(remaining > 8 ? 8u : uint32_t(remaining));
+    }
+#else
     while (!TasmotaGlobal.skip_sleep &&  // We need to service imminent interrupts ASAP
            !TimeReached(wait) &&
            !Serial.available()) {     // We need to service serial buffer ASAP as otherwise we get uart buffer overrun
@@ -807,6 +818,7 @@ void SleepDelay(uint32_t mseconds) {
       if (TasmotaGlobal.skip_sleep) { break; }
       delay(1);
     }
+#endif
   } else {
     delay(0);
   }
@@ -888,6 +900,7 @@ void loop(void) {
 
 #ifdef TASMOTA_PLATFORM_MT7697N
   NativeRtcPoll();
+  NativeWifiFastPoll();
   WifiPollNtp();
   NativeOtaPoll();
 #endif
@@ -895,15 +908,23 @@ void loop(void) {
 
   uint32_t my_activity = millis() - my_sleep;
 
+  uint32_t loop_sleep = TasmotaGlobal.sleep;
+#ifdef TASMOTA_PLATFORM_MT7697N
+  // Keep OTA downloads and initial Wi-Fi association responsive without
+  // mutating Settings->sleep or TasmotaGlobal.sleep.
+  if (NativeOtaBusy() && loop_sleep > 5) { loop_sleep = 5; }
+  else if (NativeWifiConnecting() && loop_sleep > 20) { loop_sleep = 20; }
+#endif
+
   if (TasmotaGlobal.skip_sleep) {
     TasmotaGlobal.skip_sleep--;                    // Temporarily skip sleep to handle imminent interrupts outside interrupt handler
   } else {
     if (Settings->flag3.sleep_normal) {            // SetOption60 - Enable normal sleep instead of dynamic sleep
       //  yield();                                 // yield == delay(0), delay contains yield, auto yield in loop
-      SleepDelay(TasmotaGlobal.sleep);             // https://github.com/esp8266/Arduino/issues/2021
+      SleepDelay(loop_sleep);                      // https://github.com/esp8266/Arduino/issues/2021
     } else {
-      if (my_activity < (uint32_t)TasmotaGlobal.sleep) {
-        SleepDelay((uint32_t)TasmotaGlobal.sleep - my_activity);  // Provide time for background tasks like wifi
+      if (my_activity < loop_sleep) {
+        SleepDelay(loop_sleep - my_activity);      // Provide time for background tasks like wifi
       } else {
         if (TasmotaGlobal.global_state.network_down) {
           SleepDelay(my_activity /2);              // If wifi down and my_activity > setoption36 then force loop delay to 1/2 of my_activity period

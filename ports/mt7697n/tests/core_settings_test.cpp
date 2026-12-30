@@ -74,7 +74,7 @@ int main() {
   save_result = mt7697::StorageResult::Ok;
   SettingsSave(0);
   assert(saves == 3 && settings_crc32 != saved_crc);
-  SettingsSave(0);
+  for (int i=0; i<1000; ++i) SettingsSave(0);
   assert(saves == 3);  // Verified save is no longer dirty.
 
   load_result = mt7697::StorageResult::Ok;

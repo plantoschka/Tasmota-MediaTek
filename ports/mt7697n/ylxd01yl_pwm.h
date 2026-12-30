@@ -52,6 +52,8 @@ class Pwm {
   bool night(uint32_t duty);
 #ifdef MT7697_LAMP_CEILING4
   // Calibrated ambient counts (ylxd01yl_ambient.h); independent of the white group.
+  bool frame(uint32_t warm, uint32_t cold, uint32_t night,
+             uint32_t red, uint32_t green, uint32_t blue);
   bool ambient(uint32_t red, uint32_t green, uint32_t blue);
 #endif
   bool off();

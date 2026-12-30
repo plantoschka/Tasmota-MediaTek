@@ -17,10 +17,11 @@ extern const ip_addr_t zero_ip;
 #define DNS_MAX_SERVERS 2
 #define ip_addr_get_ip4_u32(ip) ((ip)->addr)
 ip_addr_t dns_getserver(uint8_t numdns);
+void dns_setserver(uint8_t numdns, const ip_addr_t* dnsserver);
 #define IP4_ADDR_ANY (&zero_ip)
 #define ip4_addr_isany_val(ip) ((ip).addr == 0)
 struct dhcp { unsigned state, tries; };
-struct netif { ip_addr_t ip_addr; bool link, up, lease; struct dhcp* dhcp; };
+struct netif { ip_addr_t ip_addr, netmask, gw; bool link, up, lease; struct dhcp* dhcp; };
 typedef int sys_sem_t;
 void init_global_connsys();
 bool wifi_ready();

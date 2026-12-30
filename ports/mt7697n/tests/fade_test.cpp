@@ -3,6 +3,7 @@
 #include "stock_fade_vectors.h"
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 int main() {
   using namespace ylxd01yl;
   for (const auto& v:stock_fades) {
@@ -12,6 +13,16 @@ int main() {
     assert(!d.night || (!d.warm && !d.cold));
   }
   for (const auto& v:stock_targets) assert(equal(target(v.kelvin,v.percent,false),v.result));
+  // Compare integer interpolation to the old double expression in both directions.
+  for (unsigned n : {30u,50u,100u,500u,360000u}) {
+    for (unsigned k=1; k<n; ++k) {
+      for (unsigned a : {0u,1u,400u,1999u,4000u}) {
+        for (unsigned b : {0u,1u,400u,1999u,4000u}) {
+          assert(scalar(a,b,k,n,a,false)==uint32_t((double(b)-a)*k/n+a));
+        }
+      }
+    }
+  }
   Fade f;
   f.set({4000,0,0},false,100,0,0);
   f.set({0,4000,0},false,100,500,0xfffffff0u);

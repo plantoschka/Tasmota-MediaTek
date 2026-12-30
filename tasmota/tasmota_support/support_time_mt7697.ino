@@ -9,6 +9,7 @@ static struct {
   IPAddress address;
   uint8_t token[8];
   uint8_t server = 0;
+  uint8_t failures = 0;
   uint32_t started = 0;
   uint32_t next = 0;
   bool pending = false;
@@ -20,6 +21,16 @@ uint16_t NativeUdpPortFromWire(uint16_t wire) {
   return uint16_t(wire >> 8 | wire << 8);
 }
 
+uint32_t NativeNtpRetryDelay(void) {
+  // RtcSecond() increments Rtc.utc_time from 0 even before any NTP sync, so
+  // check against the valid-epoch threshold (2016-01-01), not != 0.
+  if (Rtc.utc_time > mt7697::kNtpMinValidEpoch) { return 60000; }
+  static const uint32_t backoff[] = {2000, 5000, 15000, 60000};
+  const uint32_t delay_ms = backoff[NativeNtp.failures < 4 ? NativeNtp.failures : 3];
+  if (NativeNtp.failures < 3) { ++NativeNtp.failures; }
+  return delay_ms;
+}
+
 void NativeNtpClose(uint32_t delay_ms) {
   NativeNtp.udp.stop();
   NativeNtp.pending = false;
@@ -29,11 +40,13 @@ void NativeNtpClose(uint32_t delay_ms) {
 void WifiPollNtp(void) {
   if (TasmotaGlobal.global_state.network_down || Rtc.user_time_entry) {
     if (NativeNtp.pending) { NativeNtpClose(0); }
+    if (Rtc.utc_time <= mt7697::kNtpMinValidEpoch) { NativeNtp.next = millis(); }
+    NativeNtp.failures = 0;
     return;
   }
   if (NativeNtp.pending) {
     if (uint32_t(millis() - NativeNtp.started) >= 5000) {
-      NativeNtpClose(60000);
+      NativeNtpClose(NativeNtpRetryDelay());
       return;
     }
     // One datagram per loop bounds work even when unsolicited traffic arrives.
@@ -44,6 +57,7 @@ void WifiPollNtp(void) {
       uint32_t seconds, nanos;
       if (NativeNtp.udp.read(packet, sizeof(packet)) == sizeof(packet) &&
           mt7697::ntp_decode(packet, sizeof(packet), NativeNtp.token, seconds, nanos)) {
+        NativeNtp.failures = 0;
         NativeNtpClose(3600000);
         Rtc.utc_time = seconds;
         Rtc.nanos = nanos;
@@ -56,14 +70,16 @@ void WifiPollNtp(void) {
     return;
   }
   TasmotaGlobal.ntp_force_sync = false;
-  NativeNtp.next = millis() + 60000;
   const char* server = nullptr;
   for (unsigned i = 0; i < MAX_NTP_SERVERS; ++i) {
     server = SettingsText(SET_NTPSERVER1 + NativeNtp.server);
     NativeNtp.server = (NativeNtp.server + 1) % MAX_NTP_SERVERS;
     if (server[0]) { break; }
   }
-  if (!server || !server[0] || !WifiHostByName(server, NativeNtp.address)) { return; }
+  if (!server || !server[0] || !WifiHostByName(server, NativeNtp.address)) {
+    NativeNtp.next = millis() + NativeNtpRetryDelay();
+    return;
+  }
   uint8_t packet[48] = {};
   packet[0] = 0x23;  // Version 4, client mode, clock not yet synchronized.
   packet[2] = 6;
@@ -77,7 +93,7 @@ void WifiPollNtp(void) {
       !NativeNtp.udp.beginPacket(NativeNtp.address, 123) ||
       NativeNtp.udp.write(packet, sizeof(packet)) != sizeof(packet) ||
       !NativeNtp.udp.endPacket()) {
-    NativeNtpClose(60000);
+    NativeNtpClose(NativeNtpRetryDelay());
     return;
   }
   NativeNtp.started = millis();

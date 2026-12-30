@@ -707,8 +707,8 @@ void MqttPublishLoggingAsync(bool refresh) {
   }
 }
 
-void MqttPublishPayload(const char* topic, const char* payload, uint32_t binary_length = 0, bool retained = false, uint32_t log_level = LOG_LEVEL_INFO);
-void MqttPublishPayload(const char* topic, const char* payload, uint32_t binary_length, bool retained, uint32_t log_level) {
+bool MqttPublishPayload(const char* topic, const char* payload, uint32_t binary_length = 0, bool retained = false, uint32_t log_level = LOG_LEVEL_INFO);
+bool MqttPublishPayload(const char* topic, const char* payload, uint32_t binary_length, bool retained, uint32_t log_level) {
   // Publish <topic> payload string or binary when binary_length set with optional retained
   SHOW_FREE_MEM(PSTR("MqttPublishPayload"));
 
@@ -757,6 +757,7 @@ void MqttPublishPayload(const char* topic, const char* payload, uint32_t binary_
   if (Settings->ledstate &0x04) {
     TasmotaGlobal.blinks++;
   }
+  return published;
 }
 
 /*

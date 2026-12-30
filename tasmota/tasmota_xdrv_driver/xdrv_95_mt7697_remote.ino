@@ -4,6 +4,8 @@
 #include <platform/native_remote.h>
 
 bool NativeRemoteStarted=false;
+bool NativeRemoteChecked=false;
+unsigned NativeRemotePendingPair=0;
 unsigned NativeRemoteLastState=255;
 int NativeRemoteCtDirection=1;
 uint32_t NativeRemoteUnsupported=0;
@@ -21,8 +23,19 @@ void CmndRemoteStatus(void) {
 }
 void CmndRemotePair(void) {
   bool ok=false;
-  if (XdrvMailbox.data_len && XdrvMailbox.payload>=0 && XdrvMailbox.payload<=120)
-    ok=mt7697::remote::pair(millis(),XdrvMailbox.payload);
+  if (XdrvMailbox.data_len && XdrvMailbox.payload>=0 && XdrvMailbox.payload<=120) {
+    if (!NativeRemoteStarted && XdrvMailbox.payload>0 && wifi_ready()) {
+      NativeRemoteChecked=true;
+      NativeRemoteStarted=true;
+      ok=mt7697::remote::start(millis());
+      if (ok) NativeRemotePendingPair=XdrvMailbox.payload;
+      AddLog(ok?LOG_LEVEL_INFO:LOG_LEVEL_ERROR,PSTR("BLE: Remote receiver %s"),
+             ok?"starting":"failed");
+    } else {
+      NativeRemotePendingPair=0;
+      ok=mt7697::remote::pair(millis(),XdrvMailbox.payload);
+    }
+  }
   ResponseCmndChar(ok?"Done":"Use 0..120 seconds when scanning");
 }
 void CmndRemoteForget(void) {
@@ -90,11 +103,15 @@ void NativeRemoteAction(uint32_t code) {
 bool Xdrv95(uint32_t function) {
   switch (function) {
     case FUNC_LOOP:
-      if (!NativeRemoteStarted && millis()>=10000 && wifi_ready()) {
-        NativeRemoteStarted=true;
-        const bool ok=mt7697::remote::start(millis());
-        AddLog(ok?LOG_LEVEL_INFO:LOG_LEVEL_ERROR,PSTR("BLE: Remote receiver %s"),
-               ok?"starting":"failed");
+      if (!NativeRemoteChecked && millis()>=10000 && wifi_ready()) {
+        NativeRemoteChecked=true;
+        // Skip starting the BLE task and 47% passive radio scan when no remotes are paired.
+        if (mt7697::remote::has_paired()) {
+          NativeRemoteStarted=true;
+          const bool ok=mt7697::remote::start(millis());
+          AddLog(ok?LOG_LEVEL_INFO:LOG_LEVEL_ERROR,PSTR("BLE: Remote receiver %s"),
+                 ok?"starting":"failed");
+        }
       }
       if (NativeRemoteStarted) {
         mt7697::remote::poll(millis());
@@ -102,6 +119,10 @@ bool Xdrv95(uint32_t function) {
         // One light action per pass, preserving fairness for HTTP/Wi-Fi/OTA.
         if (mt7697::remote::action(code)) NativeRemoteAction(code);
         const auto s=mt7697::remote::status(millis());
+        if (NativeRemotePendingPair && s.state==4) {
+          mt7697::remote::pair(millis(),NativeRemotePendingPair);
+          NativeRemotePendingPair=0;
+        }
         if (s.failures!=NativeRemoteLastFailures || s.paired!=NativeRemoteLastPaired) {
           AddLog(s.failures!=NativeRemoteLastFailures?LOG_LEVEL_ERROR:LOG_LEVEL_INFO,
                  PSTR("BLE: Remote pairings %u, failures %u, error %u"),

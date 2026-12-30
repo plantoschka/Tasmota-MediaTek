@@ -10,7 +10,7 @@ struct IPAddress { int value=0; };
 char native_test_ssid[33]{},native_test_password[64]{};
 bool native_test_accepted=false,native_test_pending=false;
 struct {int wifi_test_counter=30;} Wifi;
-struct Config {int sta_active=1;} settings;
+struct Config {int sta_active=1; uint32_t ipv4_address[5]{};} settings;
 Config* Settings=&settings;
 enum {SET_STASSID1,SET_STAPWD1};
 std::string saved[2]{"old-network","old-password"};
@@ -28,6 +28,7 @@ bool station_start(const char* ssid,const char* pass) {
 #include "wifi_trial_functions.inc"
 int main() {
   IPAddress ip;
+  settings.ipv4_address[0] = 0x9814A8C0u;
   has_ip=true; // a previous connection must not accept the proposed password
   NativeWifiTestBegin("new-network","wrong-password");
   assert(starts==0 && native_test_pending);
@@ -35,6 +36,7 @@ int main() {
   assert(!NativeWifiTestHasIP(&ip));
   NativeWifiTestDiscard();assert(!NativeWifiTestHasIP(&ip));
   assert(saved[0]=="old-network" && saved[1]=="old-password" && settings.sta_active==1);
+  assert(settings.ipv4_address[0]==0x9814A8C0u);
   assert(native_test_password[0]==0);
   for (int i=0;i<2;++i) {
     NativeWifiTestBegin("new-network","bad");assert(!native_test_pending && Wifi.wifi_test_counter==1);
@@ -48,6 +50,7 @@ int main() {
   NativeWifiTestBegin("new-network","password");assert(!NativeWifiTestHasIP(&ip));
   has_ip=true;assert(NativeWifiTestHasIP(&ip));NativeWifiTestCommit();
   assert(saved[0]=="new-network" && saved[1]=="password" && settings.sta_active==0);
+  assert(settings.ipv4_address[0]==0); // Cleared stale static IP back to DHCP.
   assert(native_test_password[0]==0);
   NativeWifiTestBegin("open-network","");assert(!NativeWifiTestHasIP(&ip));
   has_ip=true;assert(NativeWifiTestHasIP(&ip));NativeWifiTestCommit();

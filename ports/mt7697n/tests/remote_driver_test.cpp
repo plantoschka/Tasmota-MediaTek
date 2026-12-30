@@ -20,8 +20,12 @@ auto* Settings=&settings;
 struct { int data_len=0,payload=0; } XdrvMailbox;
 struct { bool fade_once_enabled=false,fade_once_value=false,speed_once_enabled=false; int speed_once_value=0; } Light;
 struct { int ct=250; int getCT(){return ct;} } light_state;
-uint32_t millis() { return 0; }
-bool wifi_ready() { return false; }
+static uint32_t fake_now=0;
+static bool fake_wifi=false, fake_paired=false;
+static unsigned start_calls=0, pair_calls=0, pair_secs=0;
+static uint8_t fake_state=0;
+uint32_t millis() { return fake_now; }
+bool wifi_ready() { return fake_wifi; }
 void getCTRange(uint16_t* lo,uint16_t* hi) { *lo=154; *hi=370; }
 template<class... T> void AddLog(T...) {}
 template<class... T> void Response_P(T...) {}
@@ -35,11 +39,12 @@ void ExecuteCommand(char* s,int source) {
   if (!strcmp(s,"LampNight 0")) Settings->lamp_night=false;
 }
 namespace mt7697 { namespace remote {
-bool start(uint32_t) { assert(false); return false; }
+bool has_paired() { return fake_paired; }
+bool start(uint32_t) { ++start_calls; fake_state=4; return true; }
 void poll(uint32_t) {}
-bool pair(uint32_t,unsigned) { return false; }
+bool pair(uint32_t,unsigned s) { ++pair_calls; pair_secs=s; return true; }
 bool forget(unsigned) { return false; }
-Status status(uint32_t) { return {}; }
+Status status(uint32_t) { Status s{}; s.state=fake_state; return s; }
 bool device(unsigned,uint16_t&,uint8_t[6]) { return false; }
 bool action(uint32_t&) { return false; }
 } }
@@ -70,6 +75,15 @@ int main() {
   light_state.ct=154; NativeRemoteAction(2); assert(commands.back()=="CT 175");
   const auto n=commands.size(); NativeRemoteAction(6); NativeRemoteAction(0x020001);
   assert(commands.size()==n && NativeRemoteUnsupported==2); // No factory reset.
-  Xdrv95(FUNC_LOOP); assert(!NativeRemoteStarted); // No radio init before Wi-Fi.
+  Xdrv95(FUNC_LOOP); assert(!NativeRemoteStarted && !start_calls); // No radio init before Wi-Fi.
+  fake_wifi=true; fake_now=10000;
+  Xdrv95(FUNC_LOOP);
+  assert(NativeRemoteChecked && !NativeRemoteStarted && !start_calls); // No BLE task with 0 paired remotes.
+  // Explicit RemotePair starts BLE on demand and opens the pairing window once scanning.
+  XdrvMailbox.data_len=2; XdrvMailbox.payload=60;
+  CmndRemotePair();
+  assert(NativeRemoteStarted && start_calls==1 && NativeRemotePendingPair==60);
+  Xdrv95(FUNC_LOOP);
+  assert(pair_calls==1 && pair_secs==60 && NativeRemotePendingPair==0);
   puts("Remote lamp mappings: day/night, power, brightness, CT endpoints, 500 ms and unsupported actions pass");
 }

@@ -140,6 +140,12 @@ int main() {
   ylxd01yl::Pwm rgb;
   assert(!rgb.ambient(1, 0, 0));                   // not ready
   assert(rgb.begin());
+  const unsigned before_frame = writes;
+  assert(!rgb.frame(1, 0, 1, 0, 0, 0));
+  assert(!rgb.frame(4000, 401, 0, 0, 0, 0));
+  assert(!rgb.frame(0, 0, 2001, 0, 0, 0));
+  assert(!rgb.frame(500, 0, 0, 2000, 0, 0));
+  assert(writes == before_frame);
   assert(rgb.ambient(1842, 0, 0) && duties[30] == 1842 && !duties[38] && !duties[37]);
   assert(rgb.daylight(4000, 0) && duties[30] == 1842);   // groups are independent
   assert(rgb.night(kNightPeriodCounts) && duties[30] == 1842 && !duties[32]);

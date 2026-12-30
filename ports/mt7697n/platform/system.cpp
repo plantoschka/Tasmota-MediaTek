@@ -12,7 +12,11 @@ extern char __FLASH_segment_start__, __FLASH_segment_end__, __exidx_end;
 // Fixed, NOLOAD region excluded from the application stack and startup clearing.
 // The SDK bootloader uses low SRAM and switches SP without pushing before entry.
 extern "C" {
+#ifdef __APPLE__
+__attribute__((section("__DATA,__boot_retained"), used)) volatile uint32_t mt7697_boot_record[4];
+#else
 __attribute__((section(".boot_retained"), used)) volatile uint32_t mt7697_boot_record[4];
+#endif
 }
 namespace mt7697 {
 namespace {

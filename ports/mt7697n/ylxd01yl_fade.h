@@ -11,6 +11,14 @@ inline bool equal(Duties a,Duties b) {
 inline uint32_t scalar(uint32_t a,uint32_t b,unsigned k,unsigned n,
                        uint32_t previous,bool cubic) {
   if (k>=n) return b;
+  // A constant channel still obeys the rising curve's monotonic clamp.
+  if (a==b) return a<previous ? previous : a;
+  // Linear duty interpolation, rounded down in either direction.
+  // Max product is 4000 * 360000. Keep the reference path outside that range.
+  if (!cubic && n<=360000 && a<=4000 && b<=4000) {
+    const uint32_t v=b>a ? a+(b-a)*k/n : b+(a-b)*(n-k)/n;
+    return b>a ? (v<previous ? previous : v) : (v>previous ? previous : v);
+  }
   double value;
   if (!cubic) value=(double(b)-a)*k/n+a;
   else {

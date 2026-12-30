@@ -153,6 +153,7 @@ bool NativeWifiTestHasIP(IPAddress* address) {
 }
 void NativeWifiTestCommit() {
   Settings->sta_active=0;
+  Settings->ipv4_address[0]=0;
   SettingsUpdateText(SET_STASSID1,native_test_ssid);
   SettingsUpdateText(SET_STAPWD1,native_test_password);
   memset(native_test_password,0,sizeof(native_test_password));

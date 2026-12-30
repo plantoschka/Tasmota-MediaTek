@@ -100,6 +100,7 @@ static void begin_pair() {
   assert(written==std::vector<uint8_t>({0x12,6,0,0x90,0xca,0x85,0xde}));
 }
 int main() {
+  assert(!has_paired());
   assert(start(now));
   const uint8_t address[]={0x7d,0xae,0xab,0xdc,0x11,0x78};
   assert(!memcmp(public_address,address,6));

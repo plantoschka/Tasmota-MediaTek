@@ -29,6 +29,7 @@ void WifiShutdown(bool option) {
 #endif
   // The ESP "erase SDK credentials" option is inapplicable: Tasmota owns them.
   (void)option;
+  mt7697::station_set_static_ip({});
   if (!mt7697::station().stop()) {
     AddLog(LOG_LEVEL_ERROR, PSTR("WIF: Native radio stop failed"));
   }
@@ -42,8 +43,8 @@ void WifiConnect(void) {
   WifiShutdown(false);
   if (!Settings->flag4.network_wifi) { return; }
   if (mt7697::station().state() == mt7697::NetworkState::Fault) { return; }
-  if (Settings->sta_active >= MAX_SSIDS || Settings->ipv4_address[0] != 0) {
-    AddLog(LOG_LEVEL_ERROR, PSTR("WIF: Native station requires a valid SSID slot and DHCP"));
+  if (Settings->sta_active >= MAX_SSIDS) {
+    AddLog(LOG_LEVEL_ERROR, PSTR("WIF: Native station requires a valid SSID slot"));
     return;
   }
   const char* ssid = SettingsText(SET_STASSID1 + Settings->sta_active);
@@ -60,10 +61,24 @@ void WifiConnect(void) {
 #endif
     return;
   }
+  mt7697::StaticIpConfig static_ip{};
+  if (Settings->ipv4_address[0] != 0) {
+    const mt7697::StaticIpConfig candidate{
+        Settings->ipv4_address[0], Settings->ipv4_address[1],
+        Settings->ipv4_address[2], Settings->ipv4_address[3],
+        Settings->ipv4_address[4]};
+    if (mt7697::static_ip_valid(candidate)) {
+      static_ip = candidate;
+    } else {
+      AddLog(LOG_LEVEL_ERROR, PSTR("WIF: Invalid static IPv4 configuration; falling back to DHCP"));
+    }
+  }
 #ifdef USE_WEBSERVER
   NativeWifiRegisterFailureHandler();
 #endif
+  mt7697::station_set_static_ip(static_ip);
   if (!mt7697::station().begin(ssid, password, millis())) {
+    mt7697::station_set_static_ip({});
     AddLog(LOG_LEVEL_ERROR, PSTR("WIF: Native station start failed (%u)"),
            static_cast<unsigned>(mt7697::station().error()));
   }
@@ -87,7 +102,7 @@ void WifiCheckIp(void) {
   }
 #endif
   const bool online = mt7697::station().state() == mt7697::NetworkState::Online;
-  if (online && Wifi.status != WL_CONNECTED) {
+  if (online && Wifi.status != WL_CONNECTED && Settings->ipv4_address[0] == 0) {
     // Mirror the DHCP lease like the ESP core does, for Status 5 and the info page.
     Settings->ipv4_address[1] = (uint32_t)WiFi.gatewayIP();
     Settings->ipv4_address[2] = (uint32_t)WiFi.subnetMask();
@@ -96,6 +111,20 @@ void WifiCheckIp(void) {
   }
   Wifi.status = online ? WL_CONNECTED : WL_DISCONNECTED;
   WifiSetState(online ? 1 : 0);
+}
+
+bool NativeWifiConnecting(void) {
+  if (!Settings->flag4.network_wifi) { return false; }
+#ifdef USE_WEBSERVER
+  if (NativeWifiManagerActive()) { return false; }
+#endif
+  return mt7697::station().state() == mt7697::NetworkState::Connecting;
+}
+
+void NativeWifiFastPoll(void) {
+  if (NativeWifiConnecting()) {
+    WifiCheckIp();
+  }
 }
 
 void WifiCheck(uint8_t param) {

@@ -63,7 +63,7 @@ void Network::poll(uint32_t now) {
   if (state_ == NetworkState::Disabled || state_ == NetworkState::Fault) { return; }
   if (state_ == NetworkState::RetryWait) {
     if (static_cast<uint32_t>(now - since_) >= retry_ms_) {
-      retry_ms_ = retry_ms_ >= 30000 ? 60000 : retry_ms_ * 2;
+      retry_ms_ = retry_ms_ < 5000 ? 5000 : (retry_ms_ >= 30000 ? 60000 : retry_ms_ * 2);
       start(now);
     }
     return;
@@ -82,6 +82,9 @@ void Network::poll(uint32_t now) {
       error_ = NetworkError::StopFailed;
       return;
     }
+    // A previously online station gets one short retry. Keep normal
+    // backoff for configuration failures and association timeouts.
+    if (!timed_out) retry_ms_ = 1000;
     retry(now, timed_out ? NetworkError::TimedOut : NetworkError::None);
   }
 }

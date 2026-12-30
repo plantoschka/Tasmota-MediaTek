@@ -106,20 +106,54 @@ int main() {
     assert(!NativeNtp.pending && !NativeNtp.udp.open && NativeNtp.udp.closes == 1);
     WifiPollNtp(); assert(dns_calls == 1);
   }
-  reset(); dns_ok = false;
+  // Initial unsynced failures use short escalating backoff: 2s -> 5s -> 15s -> 60s,
+  // even after RtcSecond() has already incremented Rtc.utc_time past 0.
+  reset(); dns_ok = false; Rtc.utc_time = 15;
   WifiPollNtp(); WifiPollNtp(); assert(dns_calls == 1);
-  now += 60000; dns_ok = true;
+  now += 1999; WifiPollNtp(); assert(dns_calls == 1);
+  now += 1; WifiPollNtp(); assert(dns_calls == 2);
+  now += 4999; WifiPollNtp(); assert(dns_calls == 2);
+  now += 1; WifiPollNtp(); assert(dns_calls == 3);
+  now += 14999; WifiPollNtp(); assert(dns_calls == 3);
+  now += 1; WifiPollNtp(); assert(dns_calls == 4);
+  now += 59999; WifiPollNtp(); assert(dns_calls == 4);
+  now += 1; dns_ok = true;
   WifiPollNtp(); assert(NativeNtp.pending);
   Rtc.user_time_entry = true;
   WifiPollNtp(); assert(!NativeNtp.pending && !NativeNtp.udp.open);
 
-  reset(); now = 0xfffffff0;
+  // Unsynced timeout retries quickly (2s) even with non-zero uptime seconds in Rtc.utc_time;
+  // already-synced timeout waits 60s across wrap.
+  reset(); now = 0xfffffff0; Rtc.utc_time = 42;
   TasmotaGlobal.ntp_force_sync = true;
   WifiPollNtp(); assert(NativeNtp.pending);
   now += 5000;
   reply(); WifiPollNtp(); // Expired replies cannot set time.
   assert(!syncs && !NativeNtp.pending && !NativeNtp.udp.open);
-  now += 59999; WifiPollNtp(); assert(NativeNtp.udp.sends == 1);
+  now += 1999; WifiPollNtp(); assert(NativeNtp.udp.sends == 1);
   now++; WifiPollNtp(); assert(NativeNtp.udp.sends == 2);
+  reply(); WifiPollNtp(); assert(syncs == 1 && Rtc.utc_time == 1700000000UL);
+  TasmotaGlobal.ntp_force_sync = true;
+  WifiPollNtp(); assert(NativeNtp.pending && NativeNtp.udp.sends == 3);
+  now += 5000;
+  reply(); WifiPollNtp(); // Expired reply after prior sync waits 60s.
+  assert(syncs == 1 && !NativeNtp.pending && !NativeNtp.udp.open);
+  now += 59999; WifiPollNtp(); assert(NativeNtp.udp.sends == 3);
+  now++; WifiPollNtp(); assert(NativeNtp.udp.sends == 4);
+
+  // Network loss before first sync clears any pending backoff timer so reconnect syncs immediately.
+  reset(); Rtc.utc_time = 8; dns_ok = false;
+  for (unsigned delay : {2000u, 5000u, 15000u, 60000u}) {
+    WifiPollNtp(); assert(NativeNtp.next - now == delay); now = NativeNtp.next;
+  }
+  now -= 59000; TasmotaGlobal.global_state.network_down = true; WifiPollNtp();
+  now += 1000; dns_ok = true; TasmotaGlobal.global_state.network_down = false; WifiPollNtp();
+  assert(NativeNtp.pending && NativeNtp.udp.sends == 1);
+  // Once synced, a brief network drop preserves the regular 1-hour refresh schedule.
+  reply(); WifiPollNtp(); assert(syncs == 1 && Rtc.utc_time == 1700000000UL);
+  const uint32_t scheduled_next = NativeNtp.next;
+  now += 1000; TasmotaGlobal.global_state.network_down = true; WifiPollNtp();
+  now += 1000; TasmotaGlobal.global_state.network_down = false; WifiPollNtp();
+  assert(!NativeNtp.pending && NativeNtp.udp.sends == 1 && NativeNtp.next == scheduled_next);
   puts("Native NTP service tests passed");
 }

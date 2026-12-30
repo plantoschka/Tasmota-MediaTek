@@ -23,11 +23,20 @@ SdkNetworkDriver station_driver;
 Network station_network(station_driver);
 bool started = false;
 bool ip_ready_notified = false;
+StaticIpConfig configured_static_ip{};
 // Owned by the TCP/IP task, independently of the SDK's netif link flag.
 bool dhcp_running = false;
+bool static_bound = false;
+
 // Main-task requests are serialized through the TCP/IP mailbox. No Arduino
 // station callbacks are registered: their AP/STA event handling is ambiguous.
-struct Request { bool link; bool reset; bool online; bool ok; sys_sem_t done;
+struct Request {
+  bool link;
+  bool reset;
+  bool online;
+  bool ok;
+  StaticIpConfig static_ip;
+  sys_sem_t* done;
 #ifdef MT7697_NETWORK_TRACE
   unsigned dhcp_state; unsigned dhcp_tries;
 #endif
@@ -40,9 +49,30 @@ void update_interface(void* argument) {
     if (request.reset || !request.link) {
       dhcp_stop(sta);
       dhcp_running = false;
+      static_bound = false;
       netif_set_link_down(sta);
       netif_set_addr(sta, IP4_ADDR_ANY, IP4_ADDR_ANY, IP4_ADDR_ANY);
+    } else if (request.static_ip.ip != 0) {
+      if (!static_bound) {
+        if (dhcp_running) {
+          dhcp_stop(sta);
+          dhcp_running = false;
+        }
+        ip_addr_t ip{}, mask{}, gw{}, dns1{}, dns2{};
+        ip.addr = request.static_ip.ip;
+        mask.addr = request.static_ip.mask;
+        gw.addr = request.static_ip.gateway;
+        dns1.addr = request.static_ip.dns1;
+        dns2.addr = request.static_ip.dns2;
+        netif_set_addr(sta, &ip, &mask, &gw);
+        dns_setserver(0, &dns1);
+        dns_setserver(1, &dns2);
+        netif_set_up(sta);
+        netif_set_link_up(sta);
+        static_bound = true;
+      }
     } else if (!dhcp_running) {
+      static_bound = false;
       netif_set_up(sta);
       netif_set_link_up(sta);
       const int result = dhcp_start(sta);
@@ -57,24 +87,31 @@ void update_interface(void* argument) {
     request.dhcp_state = sta->dhcp ? sta->dhcp->state : 0;
     request.dhcp_tries = sta->dhcp ? sta->dhcp->tries : 0;
 #endif
+    const bool bound = request.static_ip.ip != 0 ? static_bound : dhcp_supplied_address(sta);
     request.online = request.link && !request.reset && request.ok &&
-        dhcp_supplied_address(sta) && !ip4_addr_isany_val(sta->ip_addr);
+        bound && !ip4_addr_isany_val(sta->ip_addr);
     // The directly connected AP subnet retains its route; external traffic
-    // uses the station only after DHCP establishes its gateway.
+    // uses the station only after DHCP or static IP establishes its gateway.
     if (request.online) netif_set_default(sta);
   }
-  sys_sem_signal(&request.done);
+  sys_sem_signal(request.done);
 }
 bool interface_request(bool link, bool reset, bool* online = nullptr) {
+  static bool sem_ready = false;
+  static sys_sem_t done_sem;
+  if (!sem_ready) {
+    if (sys_sem_new(&done_sem, 0) != ERR_OK) return false;
+    sem_ready = true;
+  }
   Request request{};
-  request.link=link;request.reset=reset;
-  if (sys_sem_new(&request.done, 0) != ERR_OK) return false;
+  request.link = link;
+  request.reset = reset;
+  request.static_ip = configured_static_ip;
+  request.done = &done_sem;
   if (tcpip_callback(update_interface, &request) != ERR_OK) {
-    sys_sem_free(&request.done);
     return false;
   }
-  sys_arch_sem_wait(&request.done, 0);
-  sys_sem_free(&request.done);
+  sys_arch_sem_wait(&done_sem, 0);
 #ifdef MT7697_NETWORK_TRACE
   static unsigned last_state = ~0u, last_tries = ~0u;
   if (request.dhcp_state != last_state || request.dhcp_tries != last_tries) {
@@ -101,6 +138,9 @@ bool interface_request(bool link, bool reset, bool* online = nullptr) {
 }
 }
 Network& station() { return station_network; }
+void station_set_static_ip(const StaticIpConfig& config) {
+  configured_static_ip = static_ip_valid(config) ? config : StaticIpConfig{};
+}
 
 bool station_start(const char* ssid, const char* password) {
   const bool initialized = wifi_ready();
@@ -109,7 +149,8 @@ bool station_start(const char* ssid, const char* password) {
   init_global_connsys();
   // The Arduino BSP initializes this to STATIC. That makes the supplicant
   // release radio acquisition privilege before DHCP has received its offer.
-  // Keep the driver in DHCP mode and signal IP-ready only after a bound lease.
+  // Keep the driver in DHCP mode and signal IP-ready only after a bound lease
+  // or static IP configuration is active.
   if (wifi_config_set_ip_mode(STA_IP_MODE_DHCP) < 0) return false;
   uint8_t mode = WIFI_MODE_STA_ONLY;
   if (wifi_config_get_opmode(&mode) < 0) return false;

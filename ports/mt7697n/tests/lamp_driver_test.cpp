@@ -14,7 +14,13 @@
 enum {FUNC_LOOP,FUNC_MODULE_INIT,FUNC_PRE_INIT,FUNC_SET_CHANNELS,FUNC_COMMAND,
       FUNC_WEB_ADD_MAIN_BUTTON,FUNC_WEB_GET_ARG,FUNC_ABOUT_TO_RESTART};
 enum {LOG_LEVEL_INFO,LOG_LEVEL_ERROR,LT_CW=10,LT_RGBWC=13,P_RGB_REMAP=0,LS_POWER=0};
+struct {bool valid=false; unsigned hour=0,minute=0;} RtcTime;
+struct {uint32_t utc_time=0;} Rtc;
+void RtcGetDaylightSavingTimes(uint32_t) {}
+uint32_t RtcTimeZoneOffset(uint32_t) {return 3600;}
 struct Config {
+  uint16_t lamp_night_start=9,lamp_night_end=10;
+  uint8_t lamp_rtc_trust=1;
   uint8_t lamp_config_version=0,lamp_night=0,light_dimmer=100,poweronstate=3;
   uint8_t light_correction=1,light_fade=0,lamp_day_dimmer=0,lamp_night_dimmer=0,light_scheme=0;
   uint8_t lamp_power_on_mode=7;  // stale reserved byte: migration must reset it
@@ -47,8 +53,12 @@ void GetTopic_P(char* t,unsigned,const char* topic,const char* subtopic) {
 std::string published_topic,published;
 unsigned publishes=0;
 std::map<std::string,std::string> last;   // last retained payload per topic
-void MqttPublish(const char* t,bool retained) {
-  assert(retained);published_topic=t;published=response;last[t]=response;++publishes;
+static unsigned attempts, failures;
+const char* ResponseData() {return response.c_str();}
+bool MqttPublishPayload(const char* t,const char*,uint32_t,bool retained,uint32_t) {
+  ++attempts;
+  if (failures) {--failures;return false;}
+  assert(retained);published_topic=t;published=response;last[t]=response;++publishes;return true;
 }
 void ExecuteCommandPower(unsigned device,unsigned state,unsigned source);
 unsigned state_publishes=0;
@@ -58,7 +68,8 @@ bool DecodeCommand(const char*,void(*const* commands)()) {commands[0]();return t
 unsigned ct_min,ct_max;
 void setCTRange(unsigned a,unsigned b) {ct_min=a;ct_max=b;}
 static uint32_t now;
-uint32_t millis() {return now;}
+static unsigned clock_reads;
+uint32_t millis() {++clock_reads;return now;}
 constexpr uint32_t REASON_DEFAULT_RST=1, REASON_SOFTWARE=2;
 uint32_t reset_reason=REASON_SOFTWARE;
 uint32_t ResetReason() {return reset_reason;}
@@ -93,6 +104,7 @@ extern "C" {
 #include "hal_pinmux.h"
 #include "hal_pwm.h"
 }
+static unsigned checks;
 uint32_t duties[39]={},hertz[39]={};
 bool fail_write=false;
 extern "C" {
@@ -114,7 +126,7 @@ hal_pinmux_status_t hal_pinmux_set_function(hal_gpio_pin_t,uint8_t) {return HAL_
 hal_pwm_status_t hal_pwm_start(hal_pwm_channel_t) {return HAL_PWM_STATUS_OK;}
 hal_pwm_status_t hal_pwm_stop(hal_pwm_channel_t) {return HAL_PWM_STATUS_OK;}
 hal_pwm_status_t hal_pwm_get_running_status(hal_pwm_channel_t, hal_pwm_running_status_t* s) {
-  *s=HAL_PWM_BUSY;return HAL_PWM_STATUS_OK;
+  ++checks; *s=HAL_PWM_BUSY;return HAL_PWM_STATUS_OK;
 }
 hal_pwm_status_t hal_pwm_get_frequency(hal_pwm_channel_t c,uint32_t* hz) {
   *hz=hertz[c];return HAL_PWM_STATUS_OK;
@@ -142,16 +154,26 @@ int main() {
   assert(Settings->lamp_day_dimmer==10);
 #endif
 #endif
-  assert(Settings->lamp_config_version==4 && !Settings->light_correction);
+  assert(Settings->lamp_config_version==5 && !Settings->light_correction);
   assert(!Settings->lamp_power_on_mode);
   assert(Settings->lamp_night_dimmer==5);
   assert(Xlgt12(FUNC_PRE_INIT) && ct_min==153 && ct_max==370);
+  now=42;
   light_state.ct=153;
+  checks=0;
   assert(Xlgt12(FUNC_SET_CHANNELS) && duties[33]==4000 && !duties[32]);
+  assert(checks == ylxd01yl::kChannels);
+  assert(YlxdWhiteSeen && YlxdFirstWhiteMs==42);
+  now=0;
   light_state.ct=370;
   Xlgt12(FUNC_SET_CHANNELS);
   assert(Light.fade_running && duties[33] && duties[32]);
+  clock_reads=0;
   now=500;Xlgt12(FUNC_LOOP);
+  assert(clock_reads==1);
+  clock_reads=0;
+  Xlgt12(FUNC_LOOP);
+  assert(clock_reads==0);
   assert(!Light.fade_running && duties[32]==4000 && !duties[33]);
   XdrvMailbox.data_len=1;XdrvMailbox.payload=1;
   Settings->flag3.hass_tele_on_power=true;
@@ -222,7 +244,15 @@ int main() {
       XdrvMailbox.data=buffer;XdrvMailbox.data_len=strlen(buffer);XdrvMailbox.payload=atoi(buffer);
       CmndLampNightLight();Xlgt12(FUNC_SET_CHANNELS);now+=600;Xlgt12(FUNC_LOOP);
     };
-    mqtt_connected=true;Xlgt12(FUNC_LOOP);
+    mqtt_connected=true;
+    const auto start=now;
+    now=UINT32_MAX-500;
+    failures=2;
+    Xlgt12(FUNC_LOOP);
+    assert(attempts==2 && !publishes);
+    now+=999;Xlgt12(FUNC_LOOP);assert(attempts==2);
+    ++now;Xlgt12(FUNC_LOOP);assert(attempts==4 && publishes==2);
+    now=start;
     assert(last["stat/lamp/NIGHTLIGHT"].find("\"OFF\"")!=std::string::npos);
     const unsigned before=publishes;
     Xlgt12(FUNC_LOOP);assert(publishes==before);                 // unchanged: no publish
@@ -315,7 +345,7 @@ int main() {
   {
     // LampPowerOnMode: daylight after a power cut unless the last group is wanted.
     XdrvMailbox.data_len=0;CmndLampPowerOnMode();assert(response=="{\"LampPowerOnMode\":0}");
-    XdrvMailbox.data_len=1;XdrvMailbox.payload=3;CmndLampPowerOnMode();
+    XdrvMailbox.data_len=1;XdrvMailbox.payload=4;CmndLampPowerOnMode();
     assert(!Settings->lamp_power_on_mode);                            // out of range: unchanged
     auto boot=[&](uint32_t reason){
       reset_reason=reason;Xlgt12(FUNC_MODULE_INIT);Xlgt12(FUNC_PRE_INIT);
@@ -337,6 +367,66 @@ int main() {
     boot(REASON_DEFAULT_RST);                                         // mode 2: night LED
     assert(Settings->lamp_night==1 && YlxdWhiteDimmer()==night_dimmer);
     assert(Settings->lamp_day_dimmer==day_dimmer);
+    assert(Settings->lamp_night_start==1320 && Settings->lamp_night_end==360 && !Settings->lamp_rtc_trust);
+    using namespace ylxd01yl;
+    for (unsigned m=0;m<1440;m++) {
+      assert(isNight(m,1320,360)==(m>=1320 || m<360));
+      assert(isNight(m,120,360)==(m>=120 && m<360));
+    }
+    auto set=[](void (*fn)(), const char* text) {
+      char data[20]; strcpy(data,text); XdrvMailbox.data=data;
+      XdrvMailbox.data_len=strlen(data); XdrvMailbox.payload=atoi(data); fn();
+      XdrvMailbox.data=nullptr;
+    };
+    set(CmndLampNightStart,"21:45");assert(Settings->lamp_night_start==1305);
+    set(CmndLampNightEnd,"07:15");assert(Settings->lamp_night_end==435);
+    for (auto v:{"24:00","21:45","06:60","07:1","-1:00","11:22x"}) {
+      set(CmndLampNightEnd,v);assert(Settings->lamp_night_end==435);
+    }
+    set(CmndLampNightStart,"22:00");set(CmndLampNightEnd,"06:00");
+    for (uint32_t u=1704067200u;u<4102444800u;u+=86400u)
+      assert(setCalendar(u) && readCalendar()==u);
+    calendar.rtc_day=31; calendar.rtc_mon=2;assert(!readCalendar());
+    set(CmndLampPowerOnMode,"3");assert(Settings->lamp_power_on_mode==3);
+    auto frame=[](){Xlgt12(FUNC_SET_CHANNELS);now+=600;Xlgt12(FUNC_LOOP);};
+    Light.power=kAllOn;boot(REASON_DEFAULT_RST);frame();
+    assert(YlxdPending && Settings->lamp_night && duties[31] && !duties[32] && !duties[33]);
+    Rtc.utc_time=1704103200;RtcTime={true,11,0};Xlgt12(FUNC_LOOP);frame();
+    assert(!YlxdPending && !Settings->lamp_night && !duties[31] && YlxdClock.written);
+    CmndLampClock();assert(response.find("\"Written\":1")!=std::string::npos);
+    RtcTime={true,22,0};Xlgt12(FUNC_LOOP);assert(!Settings->lamp_night);
+    Light.power=0;frame();Light.power=kAllOn;frame();assert(Settings->lamp_night);
+    RtcTime.valid=false;boot(REASON_DEFAULT_RST);frame();assert(YlxdPending);
+    set(CmndLampNight,"1");RtcTime={true,11,0};Xlgt12(FUNC_LOOP);
+    assert(Settings->lamp_night && !YlxdPending);
+    RtcTime.valid=false;boot(REASON_DEFAULT_RST);frame();Light.power=0;frame();
+    RtcTime={true,11,0};Xlgt12(FUNC_LOOP);assert(!YlxdPending && !Light.power);
+    set(CmndLampNightLight,"ON");frame();assert(Settings->lamp_night);
+    boot(REASON_SOFTWARE);frame();assert(Settings->lamp_night);
+    RtcTime.valid=false;
+    set(CmndLampRtcTrust,"1");assert(setCalendar(1704103200));
+    boot(REASON_DEFAULT_RST);frame();assert(!Settings->lamp_night && YlxdPending);
+    RtcTime={true,11,0};Xlgt12(FUNC_LOOP);assert(YlxdClock.compared && YlxdClock.error==0);
+    RtcTime.valid=false;rtc_fault=true;boot(REASON_DEFAULT_RST);frame();
+    assert(Settings->lamp_night && !YlxdClock.ready);
+    rtc_fault=false;
+    // Unpowered RTC domain (IOT_RTC_COREPDN bit 1 == 0): must not call blocking hal_rtc_init.
+    rtc_corepdn=false; rtc_init_calls=0;
+    boot(REASON_DEFAULT_RST);frame();
+    assert(Settings->lamp_night && !YlxdClock.ready && rtc_init_calls==0);
+    rtc_corepdn=true;
+    // Duplicate FUNC_SET_CHANNELS mid-fade after Mode 3 group switch must not restart fade.
+    RtcTime={true,11,0};Light.power=0;frame();
+    RtcTime={true,22,0};Light.power=kAllOn;
+    Xlgt12(FUNC_SET_CHANNELS);
+    assert(Settings->lamp_night && Light.fade_running);
+    now+=250;Xlgt12(FUNC_LOOP);
+    const uint32_t mid_night=duties[31];
+    assert(mid_night>0 && Light.fade_running);
+    Xlgt12(FUNC_SET_CHANNELS); // LightAnimate follow-up with identical state
+    now+=260;Xlgt12(FUNC_LOOP);
+    assert(!Light.fade_running && duties[31]>=mid_night);
+    puts("Schedule: all minutes, settings, RTC 2024-2099, cold start, sync, manual override and RTC failure passed");
     Settings->lamp_power_on_mode=9;boot(REASON_SOFTWARE);             // stale value: reset to 0
     assert(!Settings->lamp_power_on_mode);
     XdrvMailbox.payload=0;CmndLampPowerOnMode();CmndLampNight();

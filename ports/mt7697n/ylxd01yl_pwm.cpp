@@ -110,11 +110,19 @@ bool Pwm::night(uint32_t duty) {
 
 #ifdef MT7697_LAMP_CEILING4
 bool Pwm::ambient(uint32_t red, uint32_t green, uint32_t blue) {
+  return frame(duties_[0], duties_[1], duties_[2], red, green, blue);
+}
+
+// Validate both groups before writing. apply() lowers all channels first
+// and verifies the running status once per channel after the update.
+bool Pwm::frame(uint32_t warm, uint32_t cold, uint32_t night,
+                uint32_t red, uint32_t green, uint32_t blue) {
+  if (night > kNightPeriodCounts || (night && (warm || cold))) return false;
+  if (warm > kPeriodCounts || cold > kPeriodCounts ||
+      warm+cold > kMaxCombinedCounts) return false;
   if (red > kAmbientPeriodCounts || green > kAmbientPeriodCounts || blue > kAmbientPeriodCounts ||
       ambientPower(red, green, blue) > kAmbientPowerBound) return false;
-  uint32_t next[kChannels];
-  for (unsigned i = 0; i < kChannels; ++i) next[i] = duties_[i];
-  next[3] = red; next[4] = green; next[5] = blue;
+  const uint32_t next[kChannels] = {warm, cold, night, red, green, blue};
   return apply(next);
 }
 #endif

@@ -63,7 +63,9 @@ int main() {
   driver.connected = false;
   network.poll(35103);
   assert(network.state() == NetworkState::RetryWait);
-  network.poll(40103);
+  network.poll(36102);
+  assert(driver.starts == 2);
+  network.poll(36103);
   assert(driver.starts == 3);
   assert(network.stop());
   network.poll(1000000);
