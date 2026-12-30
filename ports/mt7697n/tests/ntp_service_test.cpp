@@ -69,6 +69,16 @@ static void reply() {
   for (int i = 43; i >= 40; --i) { packet[i] = value; value >>= 8; }
 }
 int main() {
+  mt7697::BootLatency d{};
+  uint8_t packet[40]={}; packet[1]=123;packet[8]=0x24;packet[39]=7;
+  d.arm(packet+32);d.begin(100);d.observe(packet,39,101);
+  packet[1]=53;d.observe(packet,40,102);packet[1]=123;
+  packet[39]=8;d.observe(packet,40,103);assert(!d.arrival());
+  packet[39]=7;d.observe(packet,40,104);d.observe(packet,40,106);
+  d.poll(105);d.poll(1105);d.scheduler(106,1104);
+  assert(d.arrival()==104 && d.maxGap==1000 && d.gapStart==105 && d.schedMax==998);
+  d.cancel();d.observe(packet,40,2000);assert(d.load()==0);
+  d.begin(UINT32_MAX-2);d.poll(4);assert(d.maxGap==7 && d.polls==1);
   reset();
   TasmotaGlobal.global_state.network_down = true;
   WifiPollNtp(); assert(!dns_calls);

@@ -2,6 +2,7 @@
 #include "../port_config.h"
 #include "wifi_startup.h"
 #include "boot_times.h"
+#include "wifi_boot_key.h"
 extern "C" uint32_t variant_millis();
 #include <string.h>
 extern "C" {
@@ -25,6 +26,7 @@ void stage_station(const char* ssid,const char* password) {
   staged_password=password;
 }
 bool finish_station_stage() {
+  wifiBootKey().cancel();
   const bool used=stage_used;
   stage_station(nullptr,nullptr);
   return used;
@@ -81,6 +83,7 @@ void __wrap_wifi_init(wifi_config_t* config, wifi_config_ext_t* extended) {
     native.sta_auto_connect_present=1;
     native.sta_auto_connect=0;
     stage_used=true;
+    mt7697::wifiBootKey().arm();
   }
   staged_ssid=nullptr;
   staged_password=nullptr;

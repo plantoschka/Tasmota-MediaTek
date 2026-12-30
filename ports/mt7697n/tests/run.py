@@ -99,6 +99,12 @@ if __name__ == "__main__":
         subprocess.run([options.cxx, "-x", "c", "-std=c99", "-I" + str(bear),
                         "-c", str(bear / source), "-o", str(obj)], check=True)
         sha_objects.append(str(obj))
+    executable=output/"wifi-boot-key.exe"
+    subprocess.run([options.cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                    str(HERE/"wifi_boot_key_test.cpp"),
+                    str(PORT/"platform/wifi_boot_key.cpp"),
+                    "-o",str(executable)],check=True)
+    subprocess.run([str(executable)],check=True)
     executable = output / "ota.exe"
     subprocess.run([options.cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                     "-I" + str(PORT), "-I" + str(bear), str(HERE / "ota_test.cpp"),

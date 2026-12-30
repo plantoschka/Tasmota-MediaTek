@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #ifdef TASMOTA_PLATFORM_MT7697N
 #include <platform/ntp.h>
+#include <platform/boot_latency.h>
 #include <platform/boot_times.h>
 
 // All socket and RTC operations run on the Arduino task. DNS uses the SDK's
@@ -33,6 +34,7 @@ uint32_t NativeNtpRetryDelay(void) {
 }
 
 void NativeNtpClose(uint32_t delay_ms) {
+  if (!mt7697::latency().parsed || !mt7697::latency().arrival()) mt7697::latency().cancel();
   NativeNtp.udp.stop();
   NativeNtp.pending = false;
   NativeNtp.next = millis() + delay_ms;
@@ -51,6 +53,7 @@ void WifiPollNtp(void) {
     return;
   }
   if (NativeNtp.pending) {
+    if (!mt7697::bootTimes().sync) mt7697::latency().poll(millis());
     if (uint32_t(millis() - NativeNtp.started) >= 5000) {
       NativeNtpClose(NativeNtpRetryDelay());
       return;
@@ -64,7 +67,10 @@ void WifiPollNtp(void) {
       if (NativeNtp.udp.read(packet, sizeof(packet)) == sizeof(packet) &&
           mt7697::ntp_decode(packet, sizeof(packet), NativeNtp.token, seconds, nanos)) {
         NativeNtp.failures = 0;
+        auto& detail=mt7697::latency();
+        if (!detail.parsed) detail.parsed=millis();
         NativeNtpClose(3600000);
+        if (!detail.closed) detail.closed=millis();
         Rtc.utc_time = seconds;
         Rtc.nanos = nanos;
         auto& timing=mt7697::bootTimes();
@@ -98,6 +104,7 @@ void WifiPollNtp(void) {
     NativeNtp.token[i] = random(1, 256);
   }
   memcpy(packet + 40, NativeNtp.token, sizeof(NativeNtp.token));
+  if (!mt7697::bootTimes().sync) mt7697::latency().arm(NativeNtp.token);
   if (!NativeNtp.udp.begin(0) ||
       !NativeNtp.udp.beginPacket(NativeNtp.address, 123) ||
       NativeNtp.udp.write(packet, sizeof(packet)) != sizeof(packet) ||
@@ -107,7 +114,7 @@ void WifiPollNtp(void) {
   }
   NativeNtp.started = millis();
   auto& timing=mt7697::bootTimes();
-  if (!timing.sync) ++timing.sends;
+  if (!timing.sync) {++timing.sends;mt7697::latency().begin(NativeNtp.started);}
   timing.mark(timing.sent,NativeNtp.started);
   NativeNtp.pending = true;
 }

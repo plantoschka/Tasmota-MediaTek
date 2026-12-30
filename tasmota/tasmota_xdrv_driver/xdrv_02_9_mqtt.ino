@@ -1121,6 +1121,9 @@ void MqttConnected(void) {
   }
 }
 
+#ifdef TASMOTA_PLATFORM_MT7697N
+#include <platform/boot_latency.h>
+#endif
 void MqttReconnect(void) {
   if (!strlen(TasmotaGlobal.mqtt_client)) {  // Do it here as it needs the MAC address from a possible hosted MCU available after WiFi connection
     Format(TasmotaGlobal.mqtt_client, SettingsText(SET_MQTT_CLIENT), sizeof(TasmotaGlobal.mqtt_client));
@@ -1254,14 +1257,22 @@ void MqttReconnect(void) {
   char stopic[TOPSZ];
   GetTopic_P(stopic, TELE, TasmotaGlobal.mqtt_topic, S_LWT);
   Response_P(S_LWT_OFFLINE);
-  if (MqttClient.connect(TasmotaGlobal.mqtt_client,
+#ifdef TASMOTA_PLATFORM_MT7697N
+  auto& detail=mt7697::latency();
+  if (!detail.connectStart) detail.connectStart=millis();
+#endif
+  const bool bootConnectResult=MqttClient.connect(TasmotaGlobal.mqtt_client,
                          mqtt_user,
                          mqtt_pwd,
                          stopic,                                         // Will topic
                          1,                                              // Will QoS
                          Settings->flag4.mqtt_no_retain ? false : true,  // No retained last will if "no_retain",
                          ResponseData(),                                 // Will message
-                         Settings->flag5.mqtt_persistent ? 0 : 1)) {     // Clean Session
+                         Settings->flag5.mqtt_persistent ? 0 : 1);      // Clean Session
+#ifdef TASMOTA_PLATFORM_MT7697N
+  if (!detail.connectEnd) detail.connectEnd=millis();
+#endif
+  if (bootConnectResult) {
 #ifdef USE_MQTT_TLS
     if (Mqtt.mqtt_tls) {
 #ifdef ESP8266
@@ -1453,7 +1464,14 @@ void MqttCheck(void) {
     if (!MqttIsConnected()) {
       TasmotaGlobal.global_state.mqtt_down = 1;
       if (!Mqtt.retry_counter) {
+#ifdef TASMOTA_PLATFORM_MT7697N
+        auto& detail=mt7697::latency();
+        if (!detail.mqttStart) detail.mqttStart=millis();
+#endif
         MqttReconnect();
+#ifdef TASMOTA_PLATFORM_MT7697N
+        if (!detail.mqttEnd) detail.mqttEnd=millis();
+#endif
       } else {
         Mqtt.retry_counter--;
       }

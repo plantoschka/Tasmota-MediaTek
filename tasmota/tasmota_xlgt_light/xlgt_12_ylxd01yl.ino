@@ -5,6 +5,8 @@
 #include "ylxd01yl_clock.h"
 #include <platform/boot_times.h>
 #include <platform/scan_hint.h>
+#include <platform/boot_latency.h>
+#include <platform/wifi_boot_key.h>
 #ifdef MT7697_LAMP_CEILING4
 #include "ylxd01yl_ambient.h"
 #endif
@@ -337,6 +339,15 @@ void CmndLampPowerOnMode(void) {
   }
   Response_P(PSTR("{\"LampPowerOnMode\":%u}"), Settings->lamp_power_on_mode);
 }
+void CmndLampTiming(void) {
+  const auto& d=mt7697::latency();
+  Response_P(PSTR("{\"LampTiming\":{\"SentMs\":%u,\"UdpMs\":%u,\"ParsedMs\":%u,\"ClosedMs\":%u,"
+                  "\"Polls\":%u,\"GapStartMs\":%u,\"MaxGapMs\":%u,\"SchedulerStartMs\":%u,"
+                  "\"SchedulerMaxMs\":%u,\"MqttStartMs\":%u,\"ConnectStartMs\":%u,"
+                  "\"ConnectEndMs\":%u,\"MqttEndMs\":%u}}"),
+             d.sent,d.arrival(),d.parsed,d.closed,d.polls,d.gapStart,d.maxGap,d.schedStart,
+             d.schedMax,d.mqttStart,d.connectStart,d.connectEnd,d.mqttEnd);
+}
 void CmndLampScan(void) {
   const auto& hint=mt7697::scanHint();
   Response_P(PSTR("{\"LampScan\":{\"Saved\":%u,\"Tried\":%u,\"Connected\":%u,\"Requests\":%u}}"),
@@ -348,9 +359,11 @@ void CmndLampWifi(void) {
                   "\"RadioLoadEndMs\":%u,\"SdkEndMs\":%u,\"TcpStartMs\":%u,\"TcpEndMs\":%u,"
                   "\"ReadyMs\":%u,\"ModeMs\":%u,\"InterfaceMs\":%u,\"SecurityMs\":%u,"
                   "\"CredentialsMs\":%u,\"JoinIssuedMs\":%u,\"LinkMs\":%u,\"IpReadyMs\":%u,"
-                  "\"Preload\":%u,\"FallbackMs\":%u,\"RetryJoinMs\":%u}}"),
+                  "\"Preload\":%u,\"FallbackMs\":%u,\"RetryJoinMs\":%u,"
+                  "\"DeriveStartMs\":%u,\"DeriveEndMs\":%u}}"),
       b.wifi,b.sdkStart,b.firmwareStart,b.firmwareEnd,b.sdkEnd,b.tcpStart,b.tcpEnd,
-      b.ready,b.mode,b.iface,b.security,b.credentials,b.scan,b.link,b.ip,b.preload,b.fallback,b.retryJoin);
+      b.ready,b.mode,b.iface,b.security,b.credentials,b.scan,b.link,b.ip,b.preload,b.fallback,b.retryJoin,
+      mt7697::wifiBootKey().start_ms(),mt7697::wifiBootKey().end_ms());
 }
 void CmndLampBoot(void) {
   const auto& b=mt7697::bootTimes();
@@ -386,10 +399,10 @@ void CmndLampStatus(void) {
   if (YlxdWhiteSeen) ResponseAppend_P(PSTR(",\"FirstWhiteMs\":%u"),YlxdFirstWhiteMs);
   ResponseAppend_P(PSTR("}}"));
 }
-const char kYlxdCommands[] PROGMEM = "Lamp|Night|Status|NightLight|DayLight|PowerOnMode|NightStart|NightEnd|Clock|RtcTrust|Boot|Wifi|Scan";
+const char kYlxdCommands[] PROGMEM = "Lamp|Night|Status|NightLight|DayLight|PowerOnMode|NightStart|NightEnd|Clock|RtcTrust|Boot|Wifi|Scan|Timing";
 void (* const YlxdCommands[])(void) PROGMEM = { &CmndLampNight, &CmndLampStatus, &CmndLampNightLight,
                                                 &CmndLampDayLight, &CmndLampPowerOnMode, &CmndLampNightStart,
-                                                &CmndLampNightEnd, &CmndLampClock, &CmndLampRtcTrust, &CmndLampBoot, &CmndLampWifi, &CmndLampScan };
+                                                &CmndLampNightEnd, &CmndLampClock, &CmndLampRtcTrust, &CmndLampBoot, &CmndLampWifi, &CmndLampScan, &CmndLampTiming };
 int8_t YlxdPowerOnGroup = -1;  // group to select in FUNC_PRE_INIT, -1 none
 
 bool Xlgt12(uint32_t function) {

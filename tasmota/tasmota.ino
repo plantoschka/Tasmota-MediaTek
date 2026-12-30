@@ -895,6 +895,9 @@ void Scheduler(void) {
 #endif  // SYSLOG_UPDATE_SECOND
 }
 
+#ifdef TASMOTA_PLATFORM_MT7697N
+#include <platform/boot_latency.h>
+#endif
 void loop(void) {
   uint32_t my_sleep = millis();
 
@@ -903,8 +906,14 @@ void loop(void) {
   NativeWifiFastPoll();
   WifiPollNtp();
   NativeOtaPoll();
+  auto& latency=mt7697::latency();
+  const bool measure=latency.sent && !latency.parsed && latency.load()!=0;
+  const uint32_t beforeScheduler=measure ? millis() : 0;
 #endif
   Scheduler();
+#ifdef TASMOTA_PLATFORM_MT7697N
+  if (measure) latency.scheduler(beforeScheduler,millis());
+#endif
 
   uint32_t my_activity = millis() - my_sleep;
 

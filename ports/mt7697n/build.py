@@ -181,6 +181,7 @@ def main():
                     "symcipher/aes_small_enc.c", "symcipher/aes_small_ctrcbc.c")]
         sources = [p for p in sources if p.name != "variant_delay.c"]
         sources += sorted((HERE / "platform").glob("*.cpp"))
+        sources += sorted((HERE / "platform").glob("*.S"))
         if not options.network_trace:
             sources = [p for p in sources if p.name != "sdk_rx_trace.cpp"]
         sources += [HERE / "core_layout.cpp"]
@@ -260,7 +261,8 @@ def main():
         link += ["-T" + (HERE / "boot_retention.ld").as_posix()]
         link += ["-Wl,--wrap=wifi_init", "-Wl,--wrap=lwip_tcpip_init",
                  "-Wl,--wrap=connsys_util_firmware_download",
-                 "-Wl,--wrap=wifi_get_scan_param_and_channel_list"]
+                 "-Wl,--wrap=wifi_get_scan_param_and_channel_list",
+                 "-Wl,--wrap=pbkdf2_sha1", "-Wl,--wrap=udp_input"]
         if options.network_trace:
             link += ["-Wl,--wrap=tcpip_input", "-Wl,--wrap=tcp_input"]
         link += ["-Wl,--undefined=mt7697_ota_link_check"]
