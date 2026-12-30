@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <stdint.h>
+#include "boot_guard.h"
 
 namespace mt7697 {
 // Values match the reset categories used by Tasmota's common core.

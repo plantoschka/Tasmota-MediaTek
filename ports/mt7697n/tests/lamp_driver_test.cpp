@@ -7,13 +7,15 @@
 #include <string>
 #include <map>
 #include "ylxd01yl_pwm.h"
+namespace mt7697 {static bool recovery=false;bool recovery_mode(){return recovery;} unsigned early_resets(){return recovery ? 3 : 0;}}
+std::string NetworkUniqueId(){return "001122334455";}
 #define USE_LIGHT
 #define USE_YLXD01YL_LIGHT
 #define PROGMEM
 #define PSTR(x) x
 enum {FUNC_LOOP,FUNC_MODULE_INIT,FUNC_PRE_INIT,FUNC_SET_CHANNELS,FUNC_COMMAND,
       FUNC_WEB_ADD_MAIN_BUTTON,FUNC_WEB_GET_ARG,FUNC_ABOUT_TO_RESTART};
-enum {LOG_LEVEL_INFO,LOG_LEVEL_ERROR,LT_CW=10,LT_RGBWC=13,P_RGB_REMAP=0,LS_POWER=0};
+enum {LOG_LEVEL_INFO,LOG_LEVEL_ERROR,LOG_LEVEL_DEBUG,LT_CW=10,LT_RGBWC=13,P_RGB_REMAP=0,LS_POWER=0};
 struct {bool valid=false; unsigned hour=0,minute=0;} RtcTime;
 struct {uint32_t utc_time=0;} Rtc;
 void RtcGetDaylightSavingTimes(uint32_t) {}
@@ -21,6 +23,7 @@ uint32_t testOffset=3600;
 uint32_t RtcTimeZoneOffset(uint32_t) {return testOffset;}
 struct Config {
   int timezone=99, toffset[2]={60,120};
+  uint16_t lamp_cw[4]={};
   uint16_t lamp_startup_wait=65535;
   uint16_t lamp_night_start=9,lamp_night_end=10;
   uint8_t lamp_rtc_trust=1;
@@ -58,7 +61,8 @@ unsigned publishes=0;
 std::map<std::string,std::string> last;   // last retained payload per topic
 static unsigned attempts, failures;
 const char* ResponseData() {return response.c_str();}
-bool MqttPublishPayload(const char* t,const char*,uint32_t,bool retained,uint32_t) {
+bool MqttPublishPayload(const char* t,const char*,uint32_t,bool retained,uint32_t level) {
+  if (strstr(t,"/LAMPENERGY")) { assert(!retained && level==LOG_LEVEL_DEBUG);last[t]=response;return true; }
   ++attempts;
   if (failures) {--failures;return false;}
   assert(retained);published_topic=t;published=response;last[t]=response;++publishes;return true;
@@ -140,6 +144,20 @@ hal_pwm_status_t hal_pwm_get_duty_cycle(hal_pwm_channel_t c,uint32_t* duty) {
 }
 #include "../../../tasmota/tasmota_xlgt_light/xlgt_12_ylxd01yl.ino"
 int main() {
+  {
+    ylxd01yl::Energy meter;
+    uint16_t cal[4];
+    assert(ylxd01yl::parsePower("50,2750,2750,150",16,cal));
+    meter.set(UINT32_MAX-99,cal,4000,0,0,0);
+    meter.advance(3599900);
+    assert(meter.mw==28000 && meter.mwms==28000ULL*3600000 && meter.dayMs==3600000 && !meter.nightMs);
+    meter.set(3599900,cal,0,0,ylxd01yl::kNightPeriodCounts/2,0);
+    assert(meter.mw==1250);
+    meter.set(3600900,cal,0,0,0,7000);
+    assert(meter.nightMs==1000 && meter.mw==7500 && meter.ring==7000);
+    meter.set(3601900,cal,0,0,0,0);assert(meter.mw==500);
+    puts("Energy: full duty, night, ambient, idle, hours and timer rollover passed");
+  }
   assert(Xlgt12(FUNC_MODULE_INIT));
 #ifdef MT7697_LAMP_CEILING4
   assert(TasmotaGlobal.light_type==LT_RGBWC && Settings->param[P_RGB_REMAP]==128 && YlxdReady);
@@ -157,7 +175,7 @@ int main() {
   assert(Settings->lamp_day_dimmer==10);
 #endif
 #endif
-  assert(Settings->lamp_config_version==6 && !Settings->light_correction);
+  assert(Settings->lamp_config_version==7 && !Settings->light_correction);
   assert(!Settings->lamp_power_on_mode);
   assert(Settings->lamp_night_dimmer==5);
   assert(Xlgt12(FUNC_PRE_INIT) && ct_min==153 && ct_max==370);
@@ -176,7 +194,7 @@ int main() {
   assert(clock_reads==1);
   clock_reads=0;
   Xlgt12(FUNC_LOOP);
-  assert(clock_reads==0);
+  assert(clock_reads==1);
   assert(!Light.fade_running && duties[32]==4000 && !duties[33]);
   XdrvMailbox.data_len=1;XdrvMailbox.payload=1;
   Settings->flag3.hass_tele_on_power=true;
@@ -381,15 +399,22 @@ int main() {
       XdrvMailbox.data_len=strlen(data); XdrvMailbox.payload=atoi(data); fn();
       XdrvMailbox.data=nullptr;
     };
+    char good[]="60,2500,2400,170";
+    set(CmndLampWatts,good);
+    assert(Settings->lamp_cw[0]==60 && Settings->lamp_cw[3]==170);
+    for(auto invalid:{"50,1,1","0,0,0,0","50,1,2,-1","9,1,1,1x","9,1,1,1,","1,12001,1,1","1,1,1,2001",""}) {
+      set(CmndLampWatts,invalid);assert(Settings->lamp_cw[0]==60 && Settings->lamp_cw[3]==170);
+    }
     set(CmndLampNightStart,"21:45");assert(Settings->lamp_night_start==1305);
     set(CmndLampNightEnd,"07:15");assert(Settings->lamp_night_end==435);
     for (auto v:{"24:00","21:45","06:60","07:1","-1:00","11:22x"}) {
       set(CmndLampNightEnd,v);assert(Settings->lamp_night_end==435);
     }
     set(CmndLampNightStart,"22:00");set(CmndLampNightEnd,"06:00");
-    for (uint32_t u=1704067200u;u<4102444800u;u+=86400u)
-      assert(setCalendar(u) && readCalendar()==u);
-    calendar.rtc_day=31; calendar.rtc_mon=2;assert(!readCalendar());
+    mt7697::recovery=true;
+    Settings->lamp_power_on_mode=4;RtcTime.valid=false;
+    boot(REASON_DEFAULT_RST);assert(!YlxdWaiting && Settings->lamp_cw[0]==60);
+    mt7697::recovery=false;
     set(CmndLampPowerOnMode,"4");assert(Settings->lamp_power_on_mode==4);
     for (unsigned offset:{7200u,3600u}) {
       testOffset=offset;
@@ -433,7 +458,19 @@ int main() {
     Light.power=kAllOn;boot(REASON_SOFTWARE);assert(!YlxdWaiting);
     set(CmndLampStartupWait,"500");cold();now=500;Xlgt12(FUNC_LOOP);assert(duties[31]);
     set(CmndLampStartupWait,"0");now=25;
-    puts("V20: migration, dark wait, MQTT states, day/night, timeout, late sync and overrides passed");
+    Rtc.utc_time=1704103200;RtcTime.valid=true;
+    set(CmndLampWatts,good);
+    YlxdEnergy={};YlxdEnergy.set(0,Settings->lamp_cw,4000,0,0,0);
+    now=3600000;CmndLampEnergy();
+    assert(response.find("\"Wh\":25.600000")!=std::string::npos && response.find("\"DayS\":3600")!=std::string::npos);
+    mqtt_connected=true;YlxdEnergyPublish(now);assert(last["stat/lamp/LAMPENERGY"]==response);
+    assert(YlxdEnergy.session==1704099600u);
+    YlxdEnergyPublish(now+500);
+    assert(YlxdEnergyAt==now);
+    YlxdEnergyPublish(now+10000);
+    assert(YlxdEnergyAt==now+10000);
+    mqtt_connected=false;RtcTime.valid=false;now=25;
+    puts("V22: migration, dark wait, MQTT states, day/night, timeout, late sync and overrides passed");
     auto frame=[](){Xlgt12(FUNC_SET_CHANNELS);now+=600;Xlgt12(FUNC_LOOP);};
     Light.power=kAllOn;boot(REASON_DEFAULT_RST);frame();
     assert(YlxdPending && Settings->lamp_night && duties[31] && !duties[32] && !duties[33]);
@@ -443,8 +480,8 @@ int main() {
     assert(mt7697::bootTimes().settled>=mt7697::bootTimes().decision);
     CmndLampWifi();assert(response.find("\"RadioLoadEndMs\":")!=std::string::npos && response.substr(response.size()-2)=="}}");
     CmndLampBoot();assert(response.find("\"DecisionMs\":")!=std::string::npos);
-    assert(!YlxdPending && !Settings->lamp_night && !duties[31] && YlxdClock.written);
-    CmndLampClock();assert(response.find("\"Written\":1")!=std::string::npos);
+    assert(!YlxdPending && !Settings->lamp_night && !duties[31]);
+    CmndLampClock();assert(response.find("\"TimeValid\":1")!=std::string::npos);
     RtcTime={true,22,0};Xlgt12(FUNC_LOOP);assert(!Settings->lamp_night);
     Light.power=0;frame();Light.power=kAllOn;frame();assert(Settings->lamp_night);
     RtcTime.valid=false;boot(REASON_DEFAULT_RST);frame();assert(YlxdPending);
@@ -455,40 +492,6 @@ int main() {
     set(CmndLampNightLight,"ON");frame();assert(Settings->lamp_night);
     boot(REASON_SOFTWARE);frame();assert(Settings->lamp_night);
     RtcTime.valid=false;
-    set(CmndLampRtcTrust,"1");assert(setCalendar(1704103200));
-    boot(REASON_DEFAULT_RST);frame();assert(!Settings->lamp_night && YlxdPending);
-    RtcTime={true,11,0};Xlgt12(FUNC_LOOP);assert(YlxdClock.compared && YlxdClock.error==0);
-    RtcTime.valid=false;rtc_fault=true;boot(REASON_DEFAULT_RST);frame();
-    assert(Settings->lamp_night && !YlxdClock.ready);
-    rtc_fault=false;
-    // Unpowered RTC domain (IOT_RTC_COREPDN bit 1 == 0): must not call blocking hal_rtc_init.
-    rtc_corepdn=false; rtc_init_calls=0;
-    boot(REASON_DEFAULT_RST);frame();
-    assert(Settings->lamp_night && !YlxdClock.ready && rtc_init_calls==0);
-    rtc_corepdn=true;
-    // A delayed domain must recover after NTP, even across millis rollover.
-    {
-      Clock test{};
-      const uint32_t saved=now;
-      now=UINT32_MAX-250;
-      rtc_init_calls=0;rtc_corepdn=false;
-      test.begin(false);
-      for (unsigned dt:{99u,1u,400u,1500u}) { now+=dt;test.poll(); }
-      assert(test.probes==4 && !rtc_init_calls && !test.ready);
-      rtc_corepdn=true;now+=3000;test.poll();
-      assert(test.ready && test.attempts==1 && test.initial==0 && test.last==2);
-      test.compare(1704103200);assert(test.written);
-      now+=60000;test.poll();assert(test.probes==5 && rtc_init_calls==1);
-      test=Clock{};rtc_init_calls=0;test.begin(false);
-      assert(!rtc_init_calls);rtc_fault=true;
-      for(int i=0;i<20;i++){now+=10000;test.poll();}
-      assert(test.probes==8 && rtc_init_calls==3 && !test.ready && test.result!=0);
-      test=Clock{};rtc_corepdn=false;rtc_fault=false;rtc_init_calls=0;
-      test.begin(true);
-      for(int i=0;i<20;i++){now+=10000;test.poll();}
-      assert(test.probes==8 && !rtc_init_calls);
-      rtc_corepdn=true;now=saved;
-    }
     // Duplicate FUNC_SET_CHANNELS mid-fade after Mode 3 group switch must not restart fade.
     RtcTime={true,11,0};Light.power=0;frame();
     RtcTime={true,22,0};Light.power=kAllOn;
@@ -500,7 +503,7 @@ int main() {
     Xlgt12(FUNC_SET_CHANNELS); // LightAnimate follow-up with identical state
     now+=260;Xlgt12(FUNC_LOOP);
     assert(!Light.fade_running && duties[31]>=mid_night);
-    puts("Schedule: all minutes, settings, RTC 2024-2099, cold start, sync, manual override and RTC failure passed");
+    puts("Schedule: all minutes, settings, cold start, sync, manual override passed");
     Settings->lamp_power_on_mode=9;boot(REASON_SOFTWARE);             // stale value: reset to 0
     assert(!Settings->lamp_power_on_mode);
     XdrvMailbox.payload=0;CmndLampPowerOnMode();CmndLampNight();

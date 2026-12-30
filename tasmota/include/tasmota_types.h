@@ -722,7 +722,8 @@ typedef struct {
   uint16_t      lamp_night_start;           // 40A: local minutes since midnight
   uint16_t      lamp_night_end;             // 40C
   uint16_t      lamp_startup_wait;         // 40E: cold start deadline in ms
-  uint8_t       reserved_mt7697_410[65];   // 410
+  uint16_t      lamp_cw[4];                // 410: idle, warm, cold, night (centiwatts)
+  uint8_t       reserved_mt7697_418[57];   // 418
   char          serial_delimiter;          // 451
   uint8_t       seriallog_level;           // 452
   uint8_t       sleep;                     // 453

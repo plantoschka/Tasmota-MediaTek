@@ -56,6 +56,14 @@ boot(4)
 boot(7)  # Restart intent is consumed; an unplanned reset is not a requested one.
 put(0x8308003c, 1 << 15)
 boot(1)  # Real SDK watchdog-status function executes.
+assert not call("_ZN6mt769713recovery_modeEv")
+boot(1)
+assert call("_ZN6mt769713recovery_modeEv")
+cpu.reg_write(UC_ARM_REG_R0,60000)
+call("_ZN6mt769713boot_progressEm")
+assert call("_ZN6mt769713recovery_modeEv")
+boot(1)
+assert not call("_ZN6mt769713recovery_modeEv")
 put(0x8308003c, 0)
 call("_ZN6mt769715prepare_restartEv")
 cpu.mem_write(record, bytes(16))  # Power loss despite a pending restart intent.

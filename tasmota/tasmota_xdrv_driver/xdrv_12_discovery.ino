@@ -244,6 +244,25 @@ void TasDiscoverMessage(void) {
  * connection. SetOption19 1 removes them again.
 \*********************************************************************************************/
 
+void TasDiscoverLampPower(const char* field, const char* name, const char* unit, const char* kind) {
+  char topic[TOPSZ];
+  ResponseClear();
+  if (!Settings->flag.hass_discovery) {
+    char state[TOPSZ],lwt[TOPSZ];
+    GetTopic_P(state,STAT,TasmotaGlobal.mqtt_topic,PSTR("LAMPENERGY"));
+    GetTopic_P(lwt,TELE,TasmotaGlobal.mqtt_topic,S_LWT);
+    Response_P(PSTR("{\"name\":\"%s\",\"unique_id\":\"%s_yeelight_%s\","
+                    "\"state_topic\":\"%s\",\"value_template\":\"{{ value_json.LampEnergy.%s }}\","
+                    "\"device_class\":\"%s\",\"state_class\":\"%s\",\"unit_of_measurement\":\"%s\","
+                    "\"availability_topic\":\"%s\",\"payload_available\":\"" MQTT_LWT_ONLINE "\","
+                    "\"payload_not_available\":\"" MQTT_LWT_OFFLINE "\",\"expire_after\":45,"
+                    "\"device\":{\"connections\":[[\"mac\",\"%s\"]]}}"),
+               name,NetworkUniqueId().c_str(),field,state,field,kind,
+               !strcmp(kind,"energy") ? "total_increasing" : "measurement",unit,lwt,NetworkMacAddress().c_str());
+  }
+  snprintf_P(topic,sizeof(topic),PSTR("homeassistant/sensor/%s_yeelight_%s/config"),NetworkUniqueId().c_str(),field);
+  MqttPublish(topic,true);
+}
 void TasDiscoverLampNight(void) {
   char stopic[TOPSZ];
   // Earlier builds announced the night LED as a switch: remove that entity.
@@ -290,7 +309,12 @@ void TasDiscoverLampNight(void) {
   }
   snprintf_P(stopic, sizeof(stopic), PSTR("homeassistant/light/%s_daylight/config"), NetworkUniqueId().c_str());
   MqttPublish(stopic, true);
-  YlxdDayLightRefresh();                                       // publish the state again
+  YlxdDayLightRefresh();
+  TasDiscoverLampPower("W","Leistung geschätzt","W","power");
+  TasDiscoverLampPower("Wh","Verbrauch seit Start geschätzt","Wh","energy");
+#ifdef MT7697_LAMP_CEILING4
+  TasDiscoverLampPower("AmbientW","Ambient-Leistung geschätzt","W","power");
+#endif
 }
 #endif  // USE_YLXD01YL_LIGHT
 

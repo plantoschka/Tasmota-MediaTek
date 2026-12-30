@@ -3,7 +3,9 @@
 #define XLGT_12 12
 #include "ylxd01yl_fade.h"
 #include "ylxd01yl_clock.h"
+#include "ylxd01yl_energy.h"
 #include <platform/boot_times.h>
+#include <platform/boot_guard.h>
 #include <platform/scan_hint.h>
 #include <platform/join_timing.h>
 #include <platform/boot_latency.h>
@@ -41,7 +43,21 @@ constexpr uint32_t kYlxdWhiteDimmer = 0, kYlxdWhiteDevice = 1;
 uint8_t YlxdWhiteDimmer(void) { return light_state.getDimmer(kYlxdWhiteDimmer); }
 bool YlxdWhitePower(void) { return Light.power & kYlxdWhitePower; }
 
-bool YlxdApply(void) {
+static ylxd01yl::Energy YlxdEnergy;
+static bool YlxdEnergySent;
+static uint32_t YlxdEnergyAt, YlxdSentMw;
+void YlxdEnergyFrame(uint32_t now) {
+  const auto white=YlxdFade.current();
+  uint32_t ring=0;
+#ifdef MT7697_LAMP_CEILING4
+  const auto rgb=YlxdAmbientFade.current();
+  ring=(ylxd01yl::ambientPower(rgb.r,rgb.g,rgb.b)+10)/20;
+#endif
+  const bool night=Settings->lamp_night;
+  YlxdEnergy.set(now,Settings->lamp_cw,night ? 0 : white.warm,night ? 0 : white.cold,
+                 night ? white.night : 0,ring);
+}
+bool YlxdApply(uint32_t now) {
   if (!YlxdReady) return false;
   const auto duty = YlxdFade.current();
 #ifdef MT7697_LAMP_CEILING4
@@ -53,6 +69,8 @@ bool YlxdApply(void) {
   bool ok = Settings->lamp_night ? YlxdPwm.night(duty.night) :
                                  YlxdPwm.daylight(duty.warm,duty.cold);
 #endif
+  if (ok) YlxdEnergyFrame(now);
+  else YlxdEnergy.set(now,Settings->lamp_cw,0,0,0,0);
   if (ok && !YlxdWhiteSeen && (Settings->lamp_night ? duty.night : (duty.warm | duty.cold))) {
     YlxdFirstWhiteMs=millis();
     YlxdWhiteSeen=true;
@@ -84,7 +102,6 @@ void YlxdSwitchGroup(uint32_t night, bool publish) {
   if (Settings->save_data) TasmotaGlobal.save_data_counter = 2;
   if (publish && Settings->flag3.hass_tele_on_power) MqttPublishTeleState();
 }
-static ylxd01yl::Clock YlxdClock;
 static bool YlxdPending, YlxdExplicit, YlxdWasOn, YlxdFirstFrame;
 static bool YlxdWaiting, YlxdInstant;
 static unsigned YlxdHeldDimmer, YlxdHeldCT;
@@ -109,11 +126,6 @@ bool YlxdScheduledNight(void) {
   YlxdPending=!RtcTime.valid;
   if (RtcTime.valid) {
     minute=RtcTime.hour*60+RtcTime.minute;
-  } else if (Settings->lamp_rtc_trust && YlxdClock.boot) {
-    const uint32_t utc=YlxdClock.boot+uint32_t(millis()-YlxdClock.at)/1000;
-    schedule_utc=utc;
-    RtcGetDaylightSavingTimes(utc);
-    minute=((utc+RtcTimeZoneOffset(utc))/60)%1440;
   } else {
     return true;  // Unknown time: no bright daylight flash.
   }
@@ -126,24 +138,8 @@ bool YlxdScheduledNight(void) {
   return ylxd01yl::isNight(minute,Settings->lamp_night_start,Settings->lamp_night_end);
 }
 void CmndLampClock(void) {
-  Response_P(PSTR("{\"LampClock\":{\"Ready\":%u,\"BootUTC\":%u,\"SyncUTC\":%u,"
-                  "\"Compared\":%u,\"ErrorSec\":%d,\"Written\":%u,\"Trust\":%u,"
-                  "\"TimeValid\":%u,\"Local\":\"%02u:%02u\",\"Pending\":%u,"
-                  "\"CoreStart\":%u,\"CoreLast\":%u,\"CoreNow\":%u,\"Probes\":%u,"
-                  "\"LastMs\":%u,\"InitCalls\":%u,\"InitCode\":%d,\"ReadyMs\":%u}}"),
-      YlxdClock.ready,YlxdClock.boot,YlxdClock.firstSync,YlxdClock.compared,
-      YlxdClock.error,YlxdClock.written,Settings->lamp_rtc_trust,
-      RtcTime.valid,RtcTime.hour,RtcTime.minute,YlxdPending,
-      YlxdClock.initial,YlxdClock.last,ylxd01yl::rtcDomainStatus(),YlxdClock.probes,
-      YlxdClock.lastMs,YlxdClock.attempts,YlxdClock.result,YlxdClock.firstReadyMs);
-}
-void CmndLampRtcTrust(void) {
-  if (XdrvMailbox.data_len==1 && XdrvMailbox.data &&
-      (XdrvMailbox.data[0]=='0' || XdrvMailbox.data[0]=='1')) {
-    Settings->lamp_rtc_trust=XdrvMailbox.data[0]=='1';
-    if (Settings->save_data) TasmotaGlobal.save_data_counter=2;
-  }
-  Response_P(PSTR("{\"LampRtcTrust\":%u}"),Settings->lamp_rtc_trust);
+  Response_P(PSTR("{\"LampClock\":{\"TimeValid\":%u,\"Local\":\"%02u:%02u\",\"Pending\":%u}}"),
+             RtcTime.valid,RtcTime.hour,RtcTime.minute,YlxdPending);
 }
 void YlxdNightBoundary(bool start) {
   const int value=ylxd01yl::parseMinute(XdrvMailbox.data,XdrvMailbox.data_len);
@@ -327,10 +323,6 @@ void CmndLampNight(void) {
 // Software restarts and OTA keep the last group.
 void CmndLampPowerOnMode(void) {
   if (XdrvMailbox.data_len && XdrvMailbox.payload >= 0 && XdrvMailbox.payload <= 4) {
-    if (XdrvMailbox.payload>=3 && Settings->lamp_power_on_mode<3) {
-      YlxdClock=ylxd01yl::Clock{};
-      YlxdClock.begin(Settings->lamp_rtc_trust);
-    }
     YlxdCancelWait();
     YlxdPending=YlxdExplicit=false;
     Settings->lamp_power_on_mode = XdrvMailbox.payload;
@@ -363,14 +355,13 @@ void YlxdClockPoll(void) {
         timing.mark(timing.decision,millis());
       }
       YlxdSwitchGroup(night,true);
-      YlxdWhiteFrame(true,0,millis());
-      YlxdApply();
+      const uint32_t now=millis();
+      YlxdWhiteFrame(true,0,now);
+      YlxdApply(now);
     }
   }
   if (Settings->lamp_power_on_mode<3 || YlxdWaiting) return;
-  if (YlxdWhiteSeen || !YlxdWhitePower()) YlxdClock.poll();
   if (!RtcTime.valid) return;
-  if (YlxdClock.ready && !YlxdClock.firstSync) YlxdClock.compare(Rtc.utc_time);
   if (YlxdPending && YlxdWhitePower()) {
     const bool night=YlxdScheduledNight();
     auto& timing=mt7697::bootTimes();
@@ -394,6 +385,49 @@ void CmndLampStartupWait(void) {
     }
   }
   Response_P(PSTR("{\"LampStartupWait\":%u}"),Settings->lamp_startup_wait);
+}
+void CmndLampWatts(void) {
+  uint16_t c[4];
+  if (ylxd01yl::parsePower(XdrvMailbox.data,XdrvMailbox.data_len,c) &&
+      memcmp(c,Settings->lamp_cw,sizeof(c))) {
+    memcpy(Settings->lamp_cw,c,sizeof(c));
+    if (Settings->save_data) TasmotaGlobal.save_data_counter=2;
+    if (YlxdReady) YlxdEnergyFrame(millis());
+    YlxdEnergySent=false;
+  }
+  const auto* v=Settings->lamp_cw;
+  Response_P(PSTR("{\"LampWatts\":{\"Unit\":\"cW\",\"Idle\":%u,\"Warm\":%u,\"Cold\":%u,\"Moon\":%u}}"),
+             v[0],v[1],v[2],v[3]);
+}
+void YlxdEnergyReport(uint32_t now) {
+  auto& e=YlxdEnergy;
+  e.advance(now);
+  if (!e.session && RtcTime.valid && Rtc.utc_time>1451606400u)
+    e.session=Rtc.utc_time-now/1000;
+  const uint64_t uwh=e.mwms/3600;
+  Response_P(PSTR("{\"LampEnergy\":{\"Id\":\"%s\",\"Session\":%u,\"Estimated\":true,"
+                  "\"W\":%u.%03u,\"AmbientW\":%u.%03u,\"Wh\":%u.%06u,"
+                  "\"DayS\":%u,\"NightS\":%u,\"Recovery\":%u}}"),
+      NetworkUniqueId().c_str(),e.session,e.mw/1000,e.mw%1000,e.ring/1000,e.ring%1000,
+      unsigned(uwh/1000000),unsigned(uwh%1000000),unsigned(e.dayMs/1000),unsigned(e.nightMs/1000),
+      mt7697::recovery_mode());
+}
+void CmndLampEnergy(void) { YlxdEnergyReport(millis()); }
+void YlxdEnergyPublish(uint32_t now) {
+  YlxdEnergy.advance(now);
+  if (!MqttIsConnected() || !YlxdReady || mt7697::recovery_mode()) {
+    YlxdEnergySent=false;
+    return;
+  }
+  const uint32_t age=now-YlxdEnergyAt;
+  if (YlxdEnergySent && (YlxdEnergy.session || !RtcTime.valid) && age<10000 && (age<1000 || YlxdSentMw==YlxdEnergy.mw)) return;
+  if (!YlxdEnergySent && YlxdEnergyAt && age<1000) return;
+  YlxdEnergyAt=now;
+  char topic[TOPSZ];
+  GetTopic_P(topic,STAT,TasmotaGlobal.mqtt_topic,PSTR("LAMPENERGY"));
+  YlxdEnergyReport(now);
+  YlxdEnergySent=MqttPublishPayload(topic,ResponseData(),0,false,LOG_LEVEL_DEBUG);
+  if (YlxdEnergySent) YlxdSentMw=YlxdEnergy.mw;
 }
 void CmndLampAssoc(void) {
   const auto& t=mt7697::joinTiming();
@@ -420,14 +454,14 @@ void CmndLampTiming(void) {
 }
 void CmndLampScan(void) {
   const auto& hint=mt7697::scanHint();
-  Response_P(PSTR("{\"LampScan\":{\"Saved\":%u,\"Tried\":%u,\"Connected\":%u,\"Requests\":%u,\"RequestMs\":%u,\"ResultsMs\":%u,\"TimerMs\":%u,\"AssociateMs\":%u,\"Channels\":%u,\"Found\":%d,\"RetryAtMs\":%u,\"RequestedMs\":%u,\"ForwardedMs\":%u,\"Request2Ms\":%u,\"Channels2\":%u,\"Results2Ms\":%u,\"Found2\":%d,\"Associate2Ms\":%u}}"),
+  Response_P(PSTR("{\"LampScan\":{\"Saved\":%u,\"Tried\":%u,\"Connected\":%u,\"Requests\":%u,\"RequestMs\":%u,\"ResultsMs\":%u,\"TimerMs\":%u,\"AssociateMs\":%u,\"Channels\":%u,\"Found\":%d,\"RetryAtMs\":%u,\"RequestedMs\":%u,\"ForwardedMs\":%u,\"Request2Ms\":%u,\"Channels2\":%u,\"Results2Ms\":%u,\"Found2\":%d,\"Associate2Ms\":%u,\"Request3Ms\":%u,\"Channels3\":%u,\"Results3Ms\":%u}}"),
              hint.saved,hint.channel(),hint.connected,hint.count(),
              hint.read(hint.firstRequest),hint.read(hint.firstResults),
              hint.read(hint.timerMs),hint.read(hint.associateMs),
              hint.read(hint.firstChannels),hint.found(hint.firstFound),hint.read(hint.retryAt),
              hint.read(hint.requestedMs),hint.read(hint.forwardedMs),hint.read(hint.secondRequest),
              hint.read(hint.secondChannels),hint.read(hint.secondResults),hint.found(hint.secondFound),
-             hint.read(hint.secondAssociate));
+             hint.read(hint.secondAssociate),hint.read(hint.thirdRequest),hint.read(hint.thirdChannels),hint.read(hint.thirdResults));
 }
 void CmndLampWifi(void) {
   const auto& b=mt7697::bootTimes();
@@ -446,9 +480,9 @@ void CmndLampBoot(void) {
   Response_P(PSTR("{\"LampBoot\":{\"FirstWhiteMs\":%u,\"WifiStartMs\":%u,\"JoinIssuedMs\":%u,"
                   "\"LinkMs\":%u,\"IpReadyMs\":%u,\"NtpSentMs\":%u,\"NtpReplyMs\":%u,"
                   "\"SyncMs\":%u,\"NtpSends\":%u,\"FirstNightMs\":%u,\"FirstDayMs\":%u,"
-                  "\"DecisionMs\":%u,\"SettledMs\":%u,\"Revision\":20}}"),
+                  "\"DecisionMs\":%u,\"SettledMs\":%u,\"Revision\":22,\"Patch\":0,\"Recovery\":%u,\"EarlyResets\":%u}}"),
       YlxdFirstWhiteMs,b.wifi,b.scan,b.link,b.ip,b.sent,b.reply,b.sync,b.sends,
-      b.firstNight,b.firstDay,b.decision,b.settled);
+      b.firstNight,b.firstDay,b.decision,b.settled,mt7697::recovery_mode(),mt7697::early_resets());
 }
 void CmndLampStatus(void) {
   ylxd01yl::PwmStatus state;
@@ -475,10 +509,10 @@ void CmndLampStatus(void) {
   if (YlxdWhiteSeen) ResponseAppend_P(PSTR(",\"FirstWhiteMs\":%u"),YlxdFirstWhiteMs);
   ResponseAppend_P(PSTR("}}"));
 }
-const char kYlxdCommands[] PROGMEM = "Lamp|Night|Status|NightLight|DayLight|PowerOnMode|NightStart|NightEnd|Clock|RtcTrust|Boot|Wifi|Scan|Timing|Join|Assoc|StartupWait";
+const char kYlxdCommands[] PROGMEM = "Lamp|Night|Status|NightLight|DayLight|PowerOnMode|NightStart|NightEnd|Clock|Boot|Wifi|Scan|Timing|Join|Assoc|StartupWait|Energy|Watts";
 void (* const YlxdCommands[])(void) PROGMEM = { &CmndLampNight, &CmndLampStatus, &CmndLampNightLight,
                                                 &CmndLampDayLight, &CmndLampPowerOnMode, &CmndLampNightStart,
-                                                &CmndLampNightEnd, &CmndLampClock, &CmndLampRtcTrust, &CmndLampBoot, &CmndLampWifi, &CmndLampScan, &CmndLampTiming, &CmndLampJoin, &CmndLampAssoc, &CmndLampStartupWait };
+                                                &CmndLampNightEnd, &CmndLampClock, &CmndLampBoot, &CmndLampWifi, &CmndLampScan, &CmndLampTiming, &CmndLampJoin, &CmndLampAssoc, &CmndLampStartupWait, &CmndLampEnergy, &CmndLampWatts };
 int8_t YlxdPowerOnGroup = -1;  // group to select in FUNC_PRE_INIT, -1 none
 
 bool Xlgt12(uint32_t function) {
@@ -544,10 +578,24 @@ bool Xlgt12(uint32_t function) {
         Settings->lamp_startup_wait=1200;
         Settings->lamp_config_version=6;
       }
+      if (Settings->lamp_config_version<7 || !ylxd01yl::validPower(Settings->lamp_cw)) {
+        // Provisional estimates, not measured AC values. User-adjustable via LampWatts.
+#ifdef MT7697_LAMP_CEILING4
+        const uint16_t defaults[]={50,4250,4250,150};
+#else
+        const uint16_t defaults[]={50,2750,2750,150};
+#endif
+        memcpy(Settings->lamp_cw,defaults,sizeof(defaults));
+        Settings->lamp_config_version=7;
+      }
+      YlxdEnergy={};
+      YlxdEnergy.mw=Settings->lamp_cw[0]*10u;
+      YlxdEnergySent=false;
+      YlxdEnergyAt=0;
       YlxdWaiting=YlxdInstant=YlxdWhiteSeen=false;
       YlxdFirstWhiteMs=0;
       YlxdFade.off();
-      if (Settings->lamp_rtc_trust!=1) Settings->lamp_rtc_trust=0;
+      Settings->lamp_rtc_trust=0;  // obsolete slot, keep downgrades safe
       if (Settings->lamp_power_on_mode > 4) Settings->lamp_power_on_mode = 0;
       YlxdPending=YlxdExplicit=YlxdWasOn=false;
       YlxdFirstFrame=true;
@@ -557,14 +605,12 @@ bool Xlgt12(uint32_t function) {
 #ifdef MT7697_LAMP_CEILING4
       YlxdRequest.ambient_brightness=0xffffffff;
 #endif
-      YlxdClock=ylxd01yl::Clock{};
-      if (Settings->lamp_power_on_mode>=3) YlxdClock.begin(Settings->lamp_rtc_trust);
       // After a power cut (wall switch, relay) start as daylight (LampPowerOnMode 0) or the
       // night LED (2); 1 keeps the last group. The group is switched in FUNC_PRE_INIT, once
       // the light state holds the dimmers.
       YlxdPowerOnGroup = -1;
       if (ResetReason() == REASON_DEFAULT_RST && Settings->lamp_power_on_mode != 1) {
-        YlxdWaiting=Settings->lamp_power_on_mode>=3 && Settings->lamp_startup_wait && !RtcTime.valid;
+        YlxdWaiting=!mt7697::recovery_mode() && Settings->lamp_power_on_mode>=3 && Settings->lamp_startup_wait && !RtcTime.valid;
         YlxdPowerOnGroup = Settings->lamp_power_on_mode>=3 ? YlxdScheduledNight() :
                            (Settings->lamp_power_on_mode == 2 ? 1 : 0);
       }
@@ -639,26 +685,23 @@ bool Xlgt12(uint32_t function) {
       Light.fade_running=Light.fade_running || YlxdAmbientFade.active();
 #endif
       Light.fade_once_enabled=Light.speed_once_enabled=false;
-      YlxdApply();
+      YlxdApply(now);
       return true;
     }
     case FUNC_LOOP: {
       YlxdClockPoll();
-      bool active=YlxdFade.active();
-#ifdef MT7697_LAMP_CEILING4
-      active=active || YlxdAmbientFade.active();
-#endif
       // Use one timestamp so both groups see the same 10 ms boundary.
-      const uint32_t now=active ? millis() : 0;
+      const uint32_t now=millis();
       bool changed=YlxdFade.poll(now);
       Light.fade_running=YlxdFade.active();
 #ifdef MT7697_LAMP_CEILING4
       changed=YlxdAmbientFade.poll(now) || changed;
       Light.fade_running=Light.fade_running || YlxdAmbientFade.active();
 #endif
-      if (changed) YlxdApply();
+      if (changed) YlxdApply(now);
       YlxdNightLightPublish();
       YlxdDayLightPublish();
+      YlxdEnergyPublish(now);
       return true;
     }
     case FUNC_COMMAND:

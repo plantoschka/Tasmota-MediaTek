@@ -902,6 +902,7 @@ void loop(void) {
   uint32_t my_sleep = millis();
 
 #ifdef TASMOTA_PLATFORM_MT7697N
+  mt7697::boot_progress(my_sleep);
   NativeRtcPoll();
   NativeWifiFastPoll();
   WifiPollNtp();

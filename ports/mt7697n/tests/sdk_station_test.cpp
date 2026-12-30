@@ -20,6 +20,8 @@ static std::string sequence;
 static ip_addr_t dns_servers[2] = {{0x01B2A8C0u}, {0u}};
 static int operation(char code) { sequence+=code; return ++calls==fail_call ? -1 : 0; }
 namespace mt7697 {
+static bool recovery=false;
+bool recovery_mode(){return recovery;}
 static bool staged=false;
 void stage_station(const char*,const char*) {staged=true;}
 bool finish_station_stage() {bool value=staged;staged=false;return value;}
@@ -149,6 +151,31 @@ int main(int argc,char** argv) {
       x.apply(copy,&len);x.markResults(1600);x.markFound(true,2);
       assert(x.secondResults==1300 && x.found(x.secondFound)==3);
     }
+    for (unsigned scenario=0;scenario<10;scenario++) {
+      ScanHint x{};x.saved=1;x.arm();x.scanDelay(0,100000,333);
+      uint8_t copy[54];int32_t len;
+      auto request=[&](unsigned tick) {
+        memcpy(copy,list,54);len=54;x.apply(copy,&len,tick);x.markRequest(tick);
+      };
+      request(348);x.markResults(424);x.markFound(true,scenario%2);
+      int sec=scenario%2,us=sec ? 0 : 100000;
+      x.retryDelay(sec,us,425);
+      if (scenario==2) x.cancel();
+      if (scenario==3) x.markAssociation(430);
+      request(scenario==4 ? 700 : scenario==5 ? 480 : 538);
+      const bool short_scan=scenario<2 || scenario>5;
+      if (short_scan) assert(len==50 && copy[46]==1 && copy[47]==1);
+      else assert(len==54 && !memcmp(copy,list,54));
+      x.markResults(615);x.markFound(scenario!=6,0);
+      if (scenario==7) x.markAssociation(616);
+      if (scenario==8) x.cancel();
+      sec=1;us=0;x.retryDelay(sec,us,scenario==9 ? 680 : 617);
+      assert(sec==(scenario<2 ? 0 : 1) && us==(scenario<2 ? 100000 : 0));
+      request(735);assert(len==54 && x.thirdChannels==13 && !memcmp(copy,list,54));
+      sec=1;us=0;x.retryDelay(sec,us,800);assert(sec==1 && !us);
+      request(1800);assert(len==54 && !memcmp(copy,list,54));
+    }
+    puts("V22: one repeat, cancellation, stale events, association, full fallback and backoff passed");
     for(unsigned ch=0;ch<=14;ch++) {
       uint8_t copy[54];memcpy(copy,list,54);int32_t len=54;
       ScanHint h{};h.saved=ch;h.arm();h.apply(copy,&len);
@@ -166,12 +193,19 @@ int main(int argc,char** argv) {
   }
   if (argc>1) {
     scanHint().saved=11;
+    recovery=std::string(argv[1])=="recovery";
     const bool fail=std::string(argv[1])=="reject";
     const bool timeout=std::string(argv[1])=="timeout";
     station_set_static_ip({0x9814A8C0u,0x0114A8C0u,0x00FFFFFFu,0,0});
     if (fail) fail_call=3;
     assert(station().begin("router","password",tick));
     const auto& b=bootTimes();
+    if (recovery) {
+      assert(!b.preload && !scanHint().pending && sequence=="ISAKR");
+      link_status=1;station().poll(tick);
+      assert(station().state()==NetworkState::Online && ready_calls==1 && !dhcp_calls);
+      puts("Recovery: ordinary station path, static IP and no scan hint passed");return 0;
+    }
     assert(scanHint().pending==(fail ? 0u : 11u));
     assert(b.preload==1 && sequence==(fail ? "IARSAKR" : "IAR"));
     if (timeout) {

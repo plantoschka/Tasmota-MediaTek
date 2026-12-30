@@ -84,7 +84,7 @@ if __name__ == "__main__":
                         str(HERE / "sdk_station_test.cpp"), str(PORT / "platform/sdk_network.cpp"),
                         str(PORT / "platform/network.cpp"), "-o", str(executable)], check=True)
         subprocess.run([str(executable)], check=True)
-        for scenario in ("success", "reject", "timeout"):
+        for scenario in ("success", "reject", "timeout", "recovery"):
             subprocess.run([str(executable), scenario], check=True)
     executable = output / "wifi-country.exe"
     subprocess.run([options.cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror",
@@ -125,7 +125,7 @@ if __name__ == "__main__":
         subprocess.run([str(executable), str(output / "ota-fixture.bin"), str(mode)], check=True)
     executable = output / "scan.exe"
     subprocess.run([options.cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                    "-I" + str(HERE / "network_fakes"), str(HERE / "scan_test.cpp"),
+                    "-I" + str(HERE / "network_fakes"), "-I" + str(PORT), str(HERE / "scan_test.cpp"),
                     "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True)
     executable = output / "system.exe"

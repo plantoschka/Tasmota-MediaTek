@@ -49,6 +49,7 @@ bool device(unsigned,uint16_t&,uint8_t[6]) { return false; }
 bool action(uint32_t&) { return false; }
 } }
 // Bind the driver to the test helper without redeclaring a host libc symbol.
+namespace mt7697 {static bool recovery=false;bool recovery_mode(){return recovery;}}
 #define strlcpy TestStrlcpy
 #include "../../../tasmota/tasmota_xdrv_driver/xdrv_95_mt7697_remote.ino"
 #undef strlcpy
@@ -77,6 +78,10 @@ int main() {
   assert(commands.size()==n && NativeRemoteUnsupported==2); // No factory reset.
   Xdrv95(FUNC_LOOP); assert(!NativeRemoteStarted && !start_calls); // No radio init before Wi-Fi.
   fake_wifi=true; fake_now=10000;
+  mt7697::recovery=true;
+  XdrvMailbox.data_len=2;XdrvMailbox.payload=60;
+  Xdrv95(FUNC_LOOP);CmndRemotePair();assert(!start_calls);
+  mt7697::recovery=false;
   Xdrv95(FUNC_LOOP);
   assert(NativeRemoteChecked && !NativeRemoteStarted && !start_calls); // No BLE task with 0 paired remotes.
   // Explicit RemotePair starts BLE on demand and opens the pairing window once scanning.

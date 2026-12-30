@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sdk_network.h"
 #include "boot_times.h"
+#include "boot_guard.h"
 #include "scan_hint.h"
 #include "join_timing.h"
 extern "C" uint32_t variant_millis();
@@ -176,7 +177,7 @@ bool station_start(const char* ssid, const char* password) {
   started = false;
   ip_ready_notified = false;
   scanHint().cancel();
-  const bool try_preload=first_attempt && !initialized && configured_static_ip.ip && password[0];
+  const bool try_preload=!recovery_mode() && first_attempt && !initialized && configured_static_ip.ip && password[0];
   first_attempt=false;
   preload_pending=false;
   if (try_preload) stage_station(ssid,password);

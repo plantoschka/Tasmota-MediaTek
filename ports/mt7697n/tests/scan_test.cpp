@@ -75,7 +75,9 @@ void reset() {
 int main() {
   for (uint8_t mode : {WIFI_MODE_STA_ONLY, WIFI_MODE_AP_ONLY, WIFI_MODE_REPEATER}) {
     reset(); operating_mode = mode;
+    mt7697::scanHint().arm();
     assert(NativeScanStart());
+    assert(!mt7697::scanHint().active);
     assert(observed_scan_mode == (mode == WIFI_MODE_STA_ONLY ? 0 : 1));
     NativeScanEvent(WIFI_EVENT_IOT_SCAN_COMPLETE, nullptr, 0);
     NativeScanPoll();

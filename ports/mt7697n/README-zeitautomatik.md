@@ -20,12 +20,14 @@ Dieser Fork baut auf [`eisi484/Tasmota-MediaTek`](https://github.com/eisi484/Tas
    - **Modus 3:** Feste Nachtgrenzen (`LampNightStart` / `LampNightEnd`, z. B. `22:00`–`06:00`).
    - **Modus 4:** Saison-Zeitautomatik über `Timezone 99` (Winterzeit `20:00–07:00`, Sommerzeit `22:00–07:00`).
    - **`LampStartupWait` (`0..1200` ms, Standard `1200`):** Hält beim Kaltstart in Modus 3/4 das Weißlicht kurz zurück, bis die Systemzeit vorliegt, und schaltet dann direkt in die passende Lichtgruppe (bei Zeitüberschreitung Rückfall auf Mondlicht; mit `LampStartupWait 0` sofortiges Mondlicht nach 25 ms).
-   - Nicht-blockierende Hardware-RTC-Prüfung (`LampClock`, `LampRtcTrust 0`).
+   - Seit V21 verwendet die Automatik die Systemzeit ohne Hardware-RTC. `LampClock` zeigt Zeitgültigkeit, lokale Uhrzeit und ausstehende Entscheidungen.
 2. **Schneller Kaltstart (< 1 s bis gültige NTP-Zeit bei statischer IP):**
    - **107 ms WPA2-Schlüsselberechnung (`wifi_boot_key_arm.S`):** Spezialisierter Thumb-2-SHA-1-PBKDF2-Kern im 0-Wait-State-TCMRAM (`.ramTEXT`) – zustandslos, **kein** PMK-Flash-Cache, vollständiges volatiles Nullen von Stack/Registern.
-   - **STA-Preload & Single-Channel-Scan-Hint:** Vorab-Übergabe in `wifi_init` (5 s Rückfall auf Normalpfad), gezielter erster Scan auf dem zuletzt verbundenen Kanal (`0 ms` Starttimer, `100 ms` erste Wiederholung mit vollständiger Kanalliste bei Kanalwechsel).
+   - **STA-Preload & Single-Channel-Scan-Hint:** Vorab-Übergabe in `wifi_init` (5 s Rückfall auf Normalpfad), gezielter erster Scan auf dem zuletzt verbundenen Kanal. V22 versucht bei regulärem Fehlschlag und zeitnaher Wiederholung diesen Kanal ein zweites Mal. Danach folgt die volle Kanalliste mit einmalig verkürzter Wartezeit von 100 ms. Ein Kanalwechsel kann den Start verzögern.
    - **Boot-Polling (1 ms) & statische IPv4-Validierung:** Ungültige statische Konfigurationen fallen sauber auf DHCP zurück; NTP-Backoff wird bei Wiederverbindung ohne gültige Zeit sofort zurückgesetzt.
 3. **Alltag, Wartung & Telemetrie:**
+   - **Leistung und Energie ab V21** – `LampEnergy` liefert Schätzwerte aus der PWM-Ansteuerung. `LampWatts` konfiguriert Standby, Warmweiß, Kaltweiß und Mondlicht in Hundertstel Watt. Seit V21.1 erscheinen laufende MQTT-Meldungen zu `LAMPENERGY` erst im Debug-Log. Das [Home-Assistant-Beispiel](../../examples/home-assistant/yeelight_energy.yaml) benötigt pro Lampe die eigene `Id` aus dem MQTT-Payload. Nur den kumulierten kWh-Sensor im Energie-Dashboard verwenden.
+   - **Startschutz** – Drei frühe Fehlstarts bei erhaltenem RAM aktivieren den eingeschränkten Betrieb für die Sitzung. Nach 60 Sekunden stabiler Laufzeit wird der Fehlerzähler zurückgesetzt.
    - **BLE-Auto-Off:** Bluetooth-Scan startet nicht, wenn `0` Fernbedienungen gekoppelt sind (spart ~5 KB Heap und verhindert Millionen unnötiger Scan-Reports).
    - **Schnelles OTA:** Bis zu 16 × 1024-Byte-Blöcke pro Durchlauf und reduzierte Pause während des Downloads (~30 s statt ~90 s).
    - **RAM-Diagnosebefehle:** `LampBoot`, `LampWifi`, `LampScan`, `LampTiming`, `LampJoin`, `LampAssoc`, `LampClock`, `RemoteStatus`.
@@ -36,10 +38,10 @@ Voraussetzung ist das vorhandene `vendor/`-Verzeichnis (MediaTek-SDK, GCC-4.8.3-
 
 ```bash
 # Flur (Ceiling 1) + Wohnzimmer (Ceiling 4) bauen, alle Host-, ARM- und Unicorn-Tests ausführen:
-../venv/bin/python ports/mt7697n/release.py --tag v20 --lamps ylxd01yl ceiling4
+../venv/bin/python ports/mt7697n/release.py --tag v22 --lamps ylxd01yl ceiling4
 
 # Alle drei Modelle inkl. Ceiling 3:
-../venv/bin/python ports/mt7697n/release.py --tag v20 --all
+../venv/bin/python ports/mt7697n/release.py --tag v22 --all
 ```
 
 Alle erzeugten Pakete, `Build.json`, Testprotokolle und `SHA256SUMS` landen unter `releases/<tag>/` (per `.gitignore` vom Git-Tracking ausgeschlossen). Es wird niemals `--config-override` verwendet – die erzeugten Binaries enthalten keinerlei WLAN- oder MQTT-Zugangsdaten.

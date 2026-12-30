@@ -2,6 +2,7 @@
 #if defined(TASMOTA_PLATFORM_MT7697N) && defined(USE_YLXD01YL_LIGHT)
 #define XDRV_95 95
 #include <platform/native_remote.h>
+#include <platform/boot_guard.h>
 
 bool NativeRemoteStarted=false;
 bool NativeRemoteChecked=false;
@@ -22,6 +23,7 @@ void CmndRemoteStatus(void) {
     s.paired,s.failures,s.last_error,s.last_pid,s.last_rssi,s.last_code);
 }
 void CmndRemotePair(void) {
+  if (mt7697::recovery_mode()) { ResponseCmndChar("Recovery"); return; }
   bool ok=false;
   if (XdrvMailbox.data_len && XdrvMailbox.payload>=0 && XdrvMailbox.payload<=120) {
     if (!NativeRemoteStarted && XdrvMailbox.payload>0 && wifi_ready()) {
@@ -39,6 +41,7 @@ void CmndRemotePair(void) {
   ResponseCmndChar(ok?"Done":"Use 0..120 seconds when scanning");
 }
 void CmndRemoteForget(void) {
+  if (mt7697::recovery_mode()) { ResponseCmndChar("Recovery"); return; }
   bool ok=false;
   if (XdrvMailbox.data_len && XdrvMailbox.payload>=0 && XdrvMailbox.payload<=10)
     ok=mt7697::remote::forget(XdrvMailbox.payload);
@@ -103,6 +106,7 @@ void NativeRemoteAction(uint32_t code) {
 bool Xdrv95(uint32_t function) {
   switch (function) {
     case FUNC_LOOP:
+      if (mt7697::recovery_mode()) break;
       if (!NativeRemoteChecked && millis()>=10000 && wifi_ready()) {
         NativeRemoteChecked=true;
         // Skip starting the BLE task and 47% passive radio scan when no remotes are paired.

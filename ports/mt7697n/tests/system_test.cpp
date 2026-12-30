@@ -46,6 +46,21 @@ int main() {
   mt7697_boot_record[3] ^= 1; // Torn/corrupt intent must not be accepted as warm.
   mt7697::capture_reset_reason();
   assert(mt7697::reset_reason() == ResetReason::PowerOn);
+  for(unsigned n=1;n<=4;++n) {
+    mt7697::boot_progress(59999);
+    mt7697::capture_reset_reason();
+    assert(mt7697::early_resets()==(n>3 ? 3 : n));
+    assert(mt7697::recovery_mode()==(n>=3));
+  }
+  mt7697::boot_progress(60000);
+  assert(!mt7697::early_resets() && mt7697::recovery_mode());
+  mt7697::capture_reset_reason();
+  assert(!mt7697::recovery_mode() && !mt7697::early_resets());
+  mt7697::capture_reset_reason();
+  mt7697::prepare_restart();mt7697::boot_progress(66000);
+  mt7697::capture_reset_reason();
+  assert(!mt7697::early_resets() && mt7697::reset_reason()==ResetReason::Software);
+  puts("V21 early reset counter, saturation, recovery latch, stable and intentional restart passed");
   assert(mt7697::free_heap() == 54321);
   assert(mt7697::minimum_free_heap() == 12345);
   assert(mt7697::stack_low_water_bytes() == 492);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #ifdef TASMOTA_PLATFORM_MT7697N
 #include <atomic>
+#include <platform/scan_hint.h>
 extern "C" {
 #include <wifi_api.h>
 }
@@ -80,6 +81,7 @@ bool NativeScanStart() {
       return false;
     }
     NativeScan.attached = true;
+    mt7697::scanHint().cancel();  // Explicit scans must always use the full SDK list.
     const int result = wifi_connection_start_scan(nullptr, 0, nullptr, scan_mode, 0);
     if (result < 0) {
       AddLog(LOG_LEVEL_ERROR, PSTR("WIF: Scan start failed (%d), operating mode %u"), result, mode);

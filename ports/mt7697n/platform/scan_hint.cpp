@@ -25,7 +25,7 @@ void __real_wpa_supplicant_req_scan(wpa_supplicant*,int,int);
 void __wrap_wpa_supplicant_req_scan(wpa_supplicant* w,int sec,int us) {
   if (w && sec==0 && us==100000 && !mt7697::scanHint().count())
     us=mt7697::scanHint().scanDelay(sec,us,variant_millis());
-  else if (w && mt7697::scanHint().count()==1)
+  else if (w && (mt7697::scanHint().count()==1 || mt7697::scanHint().count()==2))
     mt7697::scanHint().retryDelay(sec,us,variant_millis());
   __real_wpa_supplicant_req_scan(w,sec,us);
 }
@@ -74,8 +74,9 @@ static_assert(offsetof(CMD_IOT_START_SCAN_T,channel_list)==44 &&
 P_CMD_IOT_START_SCAN_T __real_wifi_get_scan_param_and_channel_list(int32_t*);
 P_CMD_IOT_START_SCAN_T __wrap_wifi_get_scan_param_and_channel_list(int32_t* length) {
   auto* p=__real_wifi_get_scan_param_and_channel_list(length);
-  mt7697::scanHint().apply(reinterpret_cast<uint8_t*>(p),length);
-  mt7697::scanHint().markRequest(variant_millis());
+  const auto now=variant_millis();
+  mt7697::scanHint().apply(reinterpret_cast<uint8_t*>(p),length,now);
+  mt7697::scanHint().markRequest(now);
   return p;
 }
 }

@@ -24,6 +24,9 @@ ResetReason boot_reason = ResetReason::Unknown;
 constexpr uint32_t boot_magic = 0x32534154;  // "TAS2", retention format version.
 constexpr uint32_t running = 0x314E5552;
 constexpr uint32_t restarting = 0x31545352;
+constexpr uint32_t stable = 0x314B4F53;
+static unsigned failures;
+static bool recovery, healthy;
 void write_boot_record(uint32_t state) {
   mt7697_boot_record[0] = 0;  // Commit the signature last.
   mt7697_boot_record[1] = ~boot_magic;
@@ -38,7 +41,9 @@ void capture_reset_reason() {
   const uint32_t state = mt7697_boot_record[2];
   const bool retained = mt7697_boot_record[0] == boot_magic &&
       mt7697_boot_record[1] == ~boot_magic && mt7697_boot_record[3] == ~state &&
-      (state == running || state == restarting);
+      ((state >= running && state <= running+3) || state == restarting || state == stable);
+  failures=0;
+  healthy=false;
   switch (hal_wdt_get_reset_status()) {
     case HAL_WDT_TIMEOUT_RESET: boot_reason = ResetReason::Watchdog; break;
     case HAL_WDT_SOFTWARE_RESET: boot_reason = ResetReason::Software; break;
@@ -49,7 +54,22 @@ void capture_reset_reason() {
       break;
   }
   // Consume intent immediately; subsequent unplanned resets remain distinct.
-  write_boot_record(running);
+  // Count only consecutive unplanned resets during the early boot window.
+  // An intentional restart, invalid SRAM, or a previously healthy run breaks the chain.
+  if (retained && state>=running && state<=running+3 && boot_reason!=ResetReason::Software)
+    failures=state==running+3 ? 3 : state-running+1;
+  recovery=failures>=3;
+  write_boot_record(running+failures);
+}
+bool recovery_mode() {return recovery;}
+unsigned early_resets() {return failures;}
+void boot_progress(uint32_t uptime_ms) {
+  if (!healthy && uptime_ms>=60000 && mt7697_boot_record[2]!=restarting) {
+    healthy=true;
+    failures=0;
+    write_boot_record(stable);
+    // Keep recovery active until a reboot. Never restart optional drivers mid-session.
+  }
 }
 void prepare_restart() { write_boot_record(restarting); }
 ResetReason reset_reason() { return boot_reason; }

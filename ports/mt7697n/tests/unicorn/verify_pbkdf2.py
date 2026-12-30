@@ -1,4 +1,4 @@
-"""Verify V13 ARM ELF invariants, TCM placement, stack hygiene, and exact PBKDF2 instruction counts in Unicorn."""
+"""Verify V21+ ARM ELF invariants, TCM placement, stack hygiene, and exact PBKDF2 instruction counts in Unicorn."""
 import argparse
 import hashlib
 import struct
@@ -37,11 +37,9 @@ ota_bytes = args.ota.read_bytes()
 assert hw_bytes in allocated, f"Missing {args.expected_hw} in ELF"
 assert hw_bytes in ota_bytes[156:-20], f"Missing {args.expected_hw} in OTA payload"
 if "Ceiling 4" not in args.expected_hw:
-    assert b"Ceiling 4 calibration" not in allocated, "Unexpected Ceiling 4 calibration in ELF"
-if "Ceiling 3" not in args.expected_hw:
-    assert b"Ceiling 3 calibration" not in allocated, "Unexpected Ceiling 3 calibration in ELF"
+    assert b"Ceiling 4 calibration" not in allocated, "Unexpected Ceiling 4 calibration in ylxd01yl ELF"
 
-# 2. Verify V13 hot PBKDF2 functions are linked in 0-wait-state TCMRAM (.ramTEXT)
+# 2. Verify V21+ hot PBKDF2 functions are linked in 0-wait-state TCMRAM (.ramTEXT)
 #    and no persistent PMK cache or BearSSL HMAC is linked.
 core_sym = "sha1_compress_20_core"
 compress_sym = "mt7697_sha1_compress_20"
@@ -145,40 +143,10 @@ print(f"V13 PBKDF2 benchmark: total={total_insns:,} insns (tcm_ram={counts[1]:,}
       f"flash_xip={counts[0]:,}) | ~{est_ms_m4_pipelined:.1f} ms M4-pipelined / ~{est_ms_conservative:.1f} ms @ 7.72 ns/insn "
       f"(vs V12 49,128,987 insns / 379 ms = {49128987 / total_insns:.2f}x fewer insns)")
 
-# 4. Verify Clock::begin() non-blocking RTC probe and NativeNtpRetryDelay().
-begin_sym = next((k for k in symbols if "ylxd01yl" in k and "Clock" in k and "begin" in k), None)
-assert begin_sym is not None
-millis_addr = symbols["millis"] & ~1
-hal_rtc_init_addr = symbols["hal_rtc_init"] & ~1
-hal_rtc_unlock_addr = symbols["halRTCUnlock"] & ~1
-rtc_init_hit = False
-insn_count = 0
-
-def rtc_hook(uc, address, size, data):
-    global rtc_init_hit, insn_count
-    insn_count += 1
-    if address in (hal_rtc_init_addr, hal_rtc_unlock_addr):
-        rtc_init_hit = True
-        uc.emu_stop()
-    elif address == millis_addr:
-        uc.reg_write(UC_ARM_REG_R0, 123)
-        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
-
-cpu.hook_add(UC_HOOK_CODE, rtc_hook)
-clock_buf = 0x2003E000
-for bits, trust in ((0, 0), (0, 1), (2, 0), (2, 1)):
-    cpu.mem_write(0x830C0100, bits.to_bytes(4, "little"))
-    rtc_init_hit = False
-    insn_count = 0
-    cpu.mem_write(clock_buf, bytes(96))
-    cpu.reg_write(UC_ARM_REG_SP, 0x2003F000)
-    cpu.reg_write(UC_ARM_REG_LR, 0x10001001)
-    cpu.reg_write(UC_ARM_REG_R0, clock_buf)
-    cpu.reg_write(UC_ARM_REG_R1, trust)
-    cpu.emu_start(symbols[begin_sym] | 1, 0x10001000, count=2000)
-    assert rtc_init_hit == bool(bits and trust)
-    assert insn_count < 200
-
+# V21 removed the optional chip calendar. The system clock and NTP remain.
+assert not any("ylxd01yl" in k and "Clock" in k for k in symbols)
+assert "hal_rtc_init" not in symbols and "halRTCUnlock" not in symbols
+assert b"LampRtcTrust" not in allocated and b"LAMPENERGY" in allocated
 rtc_addr = symbols["Rtc"]
 cpu.mem_write(rtc_addr, (42).to_bytes(4, "little"))
 cpu.reg_write(UC_ARM_REG_SP, 0x2003F000)
@@ -192,4 +160,4 @@ cpu.reg_write(UC_ARM_REG_LR, 0x10001001)
 cpu.emu_start(symbols["_Z19NativeNtpRetryDelayv"] | 1, 0x10001000, count=500)
 assert cpu.reg_read(UC_ARM_REG_PC) == 0x10001000 and cpu.reg_read(UC_ARM_REG_R0) == 60000
 
-print(f"ARM v13 check passed ({args.expected_hw}): 5 PBKDF2 fixtures + stack wipe + TCM placement + RTC probe + NTP backoff verified")
+print(f"ARM v21+ check passed ({args.expected_hw}): 5 PBKDF2 fixtures + stack wipe + TCM placement + no hardware RTC + NTP backoff verified")
