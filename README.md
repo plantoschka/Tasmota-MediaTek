@@ -1,5 +1,12 @@
 # Tasmota-MediaTek
 
+> **Fork (`zeitautomatik`):** Persönlicher Multi-Lamp-Fork für Yeelight **Ceiling 1 (`YLXD01YL`)**, **Ceiling 3** und **Ceiling 4** mit Zeitautomatik (Modus 3/4 + `LampStartupWait`), < 1 s Kaltstart (107 ms TCMRAM-PBKDF2, Single-Channel-Scan), BLE-Auto-Off und schnellem OTA.  
+> - **Fork-Dokumentation & Build/Release-Anleitung:** [ports/mt7697n/README-zeitautomatik.md](ports/mt7697n/README-zeitautomatik.md)  
+> - **Fertige OTA-Pakete (für bereits migrierte Lampen):** [GitHub Releases](https://github.com/plantoschka/Tasmota-MediaTek/releases)  
+> - **Erst-Migration von Stock-Firmware per WLAN-OTA (inkl. Ceiling 1 `2.0.6_0193`):** [plantoschka/yeelight-mt7697-tasmota-migration](https://github.com/plantoschka/yeelight-mt7697-tasmota-migration)
+
+---
+
 Experimental native **MediaTek MT7697N** port of [Tasmota](https://github.com/arendst/Tasmota).
 The currently tested device is the **Yeelight / Yeelink YLXD01YL ceiling lamp**
 with 4 MiB GD25Q32 flash. Other MediaTek chips and boards are not validated.

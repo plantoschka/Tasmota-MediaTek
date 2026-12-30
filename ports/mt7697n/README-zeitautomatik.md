@@ -3,6 +3,8 @@
 Dieser Fork baut auf [`eisi484/Tasmota-MediaTek`](https://github.com/eisi484/Tasmota-MediaTek) (Branch `wohnzimmer`, Basis `6e04060fc`) auf und bündelt alle Optimierungen für den Alltag hinter normalen Wandschaltern (schneller Kaltstart < 1 s, zeitgesteuertes Tag-/Mondlicht, BLE-Auto-Off, schneller OTA-Download) für alle unterstützten Yeelight-MT7697N-Modelle in einem Repository.
 
 > **Wichtig:** Die erzeugten OTA-Pakete sind reine Anwendungs-Updates für **bereits auf das SDK-Layout migrierte** Yeelight-MT7697N-Lampen. Nicht auf Stock-Firmware, `transition1` oder ESP-Geräten verwenden. Das gemeinsame OTA-Format unterscheidet die Lampenkalibrierungen nicht automatisch – vor dem Flashen immer `Status 2` (`Hardware`) abgleichen!
+>
+> **Erst-Migration ab Werk (ohne Öffnen/UART):** Für die einmalige Umstellung von Stock-Firmware auf das Tasmota-SDK-Layout (inkl. **Ceiling 1 / `YLXD01YL` Stock `2.0.6_0193`**, Ceiling 3 und Ceiling 4) siehe den zugehörigen Migrations-Fork: [plantoschka/yeelight-mt7697-tasmota-migration](https://github.com/plantoschka/yeelight-mt7697-tasmota-migration) (Branch `ceiling1`).
 
 ## Unterstützte Modelle
 
