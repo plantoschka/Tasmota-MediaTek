@@ -5,6 +5,11 @@
 > - **2. Firmware-Dokumentation & Multi-Lamp-Build:** [ports/mt7697n/README-zeitautomatik.md](ports/mt7697n/README-zeitautomatik.md)  
 > - **3. Fertige OTA-Pakete (für bereits migrierte Lampen):** [GitHub Releases](https://github.com/plantoschka/Tasmota-MediaTek/releases)
 
+### Yeelight-Beispiele
+
+- [ESPHome für Ceiling 15 (YLXD42YL, ESP32)](examples/esphome/README.md) mit Zeitautomatik, optionalem Kurzschalten, WLAN-Diagnose und Leistungsschätzung. Die MediaTek-OTA-Pakete sind für dieses Modell ungeeignet.
+- [Home Assistant für MediaTek ab V21](examples/home-assistant/yeelight_energy.yaml) mit MQTT-Verbrauchszählern für zwei Beispielgeräte. Vor dem Einbinden als Paket die beiden Beispiel-IDs durch die eigenen `LampEnergy.Id`-Werte ersetzen.
+
 ---
 
 Experimental native **MediaTek MT7697N** port of [Tasmota](https://github.com/arendst/Tasmota).

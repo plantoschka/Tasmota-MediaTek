@@ -1,0 +1,459 @@
+# Autarke Zeitautomatik + Kurzschalten für Yeelight YLXD42YL (ESP32 / ceiling15)
+# Logik 1:1 angelehnt an MediaTek (MT7697N Modus 4 + LampStartupWait):
+#
+# 1. Lokales SNTP (192.0.2.1, ohne DNS und ohne RFC-4330-Startdelay) statt Home-Assistant-Automation:
+#    - Winterzeit (MEZ): 20:00–07:00 Uhr Mondlicht, sonst Hauptlicht
+#    - Sommerzeit (MESZ): 22:00–07:00 Uhr Mondlicht, sonst Hauptlicht
+# 2. Startverzögerung (Standard 1200 ms, in HA einstellbar 0–2000 ms):
+#    - > 0 ms (Variante B, wie MediaTek): Lampe bleibt beim Kaltstart kurz dunkel, bis SNTP eintrifft,
+#      und schaltet direkt im passenden Modus ein. Bei Timeout (z. B. WLAN aus) sicher ins Mondlicht.
+#    - 0 ms (Variante A): sofort Mondlicht, nach SNTP-Sync ggf. weicher Wechsel aufs Hauptlicht.
+# 3. Kurzschalten (nur mit kurzschalten: "true"):
+#    - Kurz an (< 4 s), aus, wieder an -> invertiert den Modus (tagsüber Mondlicht, nachts Hauptlicht,
+#      auch offline bei WLAN-Ausfall!).
+substitutions:
+  kurzschalten: "false"
+  ntp_server: "192.0.2.1"
+  ntp_fallback: "0.de.pool.ntp.org"
+  # Leistungsmodell für YLXD42YL (32 W Nennleistung), analog MT7697N V21:
+  watt_standby: "0.5"
+  watt_warm: "31.5"
+  watt_cold: "31.5"
+  watt_night: "1.5"
+
+external_components:
+  - source:
+      type: local
+      path: yeelight/components
+    components: [yeelight_fast_scan]
+
+yeelight_fast_scan:
+
+esphome:
+  includes:
+    - yeelight/sntp_kick.h
+    - yeelight/power_est.h
+    - yeelight/wifi_trace.h
+  on_boot:
+    # Nach Hardware/LightState (800/799) und Template-Config-Restore (800), aber vor WLAN (250)
+    # und vor dem ersten loop()/PWM-Schreiben -> kein Aufblitzen des Hauptlichts.
+    - priority: 600
+      then:
+        - lambda: |-
+            yeelight_wifi_trace::begin();
+            id(boot_init_ms) = millis();
+            // Nur echtes Einschalten am Wandschalter zählt, nicht OTA-Neustart oder Software-Reset.
+            if (esp_reset_reason() != ESP_RST_POWERON) {
+              ESP_LOGI("zeitautomatik", "Kein Kaltstart (reset=%d), lasse Licht unverändert",
+                       (int) esp_reset_reason());
+              return;
+            }
+
+            bool anders = false;
+            if (${kurzschalten}) {
+              auto pref = global_preferences->make_preference<uint8_t>(fnv1_hash("mondschalter"), true);
+              uint8_t kurz = 0;
+              pref.load(&kurz);
+              anders = (kurz == 1);
+              // VOR WiFi::setup() (250) ins Flash schreiben – nicht während esp_wifi_connect(),
+              // da ein SPI-Flash-Write auf Single-Core-ESP32 den Flash-Cache blockiert und AUTH_FAIL (202) auslösen kann.
+              kurz = anders ? 0 : 1;
+              pref.save(&kurz);
+              global_preferences->sync();
+            }
+            id(anderes_licht) = anders;
+
+            const auto modus = id(einschaltmodus).current_option();
+            const bool fix_tag = (modus == "Immer Taglicht");
+            const bool fix_mond = (modus == "Immer Mondlicht");
+
+            if (fix_tag || fix_mond) {
+              const bool mond = fix_mond ? !anders : anders;
+              id(wandstart) = false;
+              id(wartet_auf_zeit) = false;
+              auto off = mond ? id(ceiling_light).turn_off() : id(night_light).turn_off();
+              off.set_transition_length(0);
+              off.set_save(false);
+              off.perform();
+              auto on = mond ? id(night_light).turn_on() : id(ceiling_light).turn_on();
+              on.set_transition_length(0);
+              on.set_save(false);
+              on.perform();
+              id(boot_light_ms) = millis();
+              ESP_LOGI("zeitautomatik", "Fester Modus (%s, kurz=%s): %s @ %" PRIu32 " ms",
+                       modus.c_str(), anders ? "ja" : "nein",
+                       mond ? "Mondlicht" : "Hauptlicht", id(boot_light_ms));
+              return;
+            }
+
+            // Zeitautomatik (Winter 20–7 Uhr, Sommer 22–7 Uhr)
+            id(wandstart) = true;
+            const uint32_t wait_ms =
+                std::isnan(id(startup_wait_ms).state) ? 1200U : (uint32_t) id(startup_wait_ms).state;
+            if (wait_ms > 0) {
+              // Variante B: kurz dunkel warten, bis SNTP da ist (ohne NVS-Write!)
+              auto off_main = id(ceiling_light).turn_off();
+              off_main.set_transition_length(0);
+              off_main.set_save(false);
+              off_main.perform();
+              auto off_night = id(night_light).turn_off();
+              off_night.set_transition_length(0);
+              off_night.set_save(false);
+              off_night.perform();
+              id(wartet_auf_zeit) = true;
+              ESP_LOGI("zeitautomatik", "Kaltstart: warte max %" PRIu32 " ms auf SNTP (kurz=%s)",
+                       wait_ms, anders ? "ja" : "nein");
+            } else {
+              // Variante A: sofort sicher im Mondlicht starten (bei Kurzschalten im Hauptlicht)
+              const bool mond = !anders;
+              auto off = mond ? id(ceiling_light).turn_off() : id(night_light).turn_off();
+              off.set_transition_length(0);
+              off.set_save(false);
+              off.perform();
+              auto on = mond ? id(night_light).turn_on() : id(ceiling_light).turn_on();
+              on.set_transition_length(0);
+              on.set_save(false);
+              on.perform();
+              id(wartet_auf_zeit) = false;
+              id(boot_light_ms) = millis();
+              ESP_LOGI("zeitautomatik", "Kaltstart sofort: %s (kurz=%s) @ %" PRIu32 " ms",
+                       mond ? "Mondlicht" : "Hauptlicht", anders ? "ja" : "nein", id(boot_light_ms));
+            }
+
+    # Direkt nach WiFiComponent::setup() (250): Setup-Dauer und tatsächliche fast_connect-Parameter erfassen.
+    - priority: 240
+      then:
+        - lambda: |-
+            yeelight_wifi_trace::after_wifi_setup();
+
+    # Direkt nach SNTPComponent::setup() (220): Offline-Anfrage vor WLAN-Link verhindern,
+    # damit Server-Index 0 (lokaler Zeitserver) erhalten bleibt und kein 15-s-Retry greift.
+    - priority: 215
+      then:
+        - lambda: |-
+            yeelight_sntp::stop();
+
+    # Nach WiFiComponent::setup() (250): WLAN läuft bereits an.
+    # 1) 4-s-Timer fürs Zurücksetzen des Kurzschalten-Flags starten (NVS-Write lief bereits bei Priority 600)
+    # 2) Bei Variante B auf SNTP oder Timeout warten und Licht schalten
+    - priority: 100
+      then:
+        - if:
+            condition:
+              lambda: 'return esp_reset_reason() == ESP_RST_POWERON && ${kurzschalten};'
+            then:
+              - script.execute: kurzschalter_loeschen
+        - if:
+            condition:
+              lambda: 'return id(wartet_auf_zeit);'
+            then:
+              - wait_until:
+                  condition:
+                    lambda: |-
+                      if (!id(wartet_auf_zeit)) return true;
+                      if (id(ceiling_light).remote_values.is_on() || id(night_light).remote_values.is_on()) {
+                        id(wartet_auf_zeit) = false;
+                        id(wandstart) = false;
+                        return true;
+                      }
+                      if (id(sntp_time).now().is_valid()) return true;
+                      const uint32_t wait_ms =
+                          std::isnan(id(startup_wait_ms).state) ? 1200U : (uint32_t) id(startup_wait_ms).state;
+                      return millis() >= wait_ms;
+              - script.execute: entscheide_licht
+
+esp32:
+  framework:
+    sdkconfig_options:
+      # Kein zufälliges 0–5 s RFC-4330-Startdelay vor dem ersten lokalen NTP-Paket:
+      CONFIG_LWIP_SNTP_STARTUP_DELAY: n
+      CONFIG_LWIP_SNTP_MAX_SERVERS: "2"
+      # Hinweis: CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE bleibt bewusst auf ESPHome-Standard (n)
+      # wegen ignore_efuse_mac_crc / ESP32 rev1.0 – mit PARTIAL kam beim Kaltstart reproduzierbar AUTH_FAIL (202).
+
+# Kurze Starts gehören zum Alltag (inkl. Kurzschalten): schon nach 10 s gilt ein Start als gut.
+safe_mode:
+  boot_is_good_after: 10s
+
+globals:
+  - id: wandstart
+    type: bool
+    initial_value: "false"
+  - id: wartet_auf_zeit
+    type: bool
+    initial_value: "false"
+  - id: anderes_licht
+    type: bool
+    initial_value: "false"
+  - id: boot_init_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: boot_wifi_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: boot_sntp_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: boot_decision_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: boot_light_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: boot_api_ms
+    type: uint32_t
+    initial_value: "0"
+
+wifi:
+  on_connect:
+    - lambda: |-
+        if (id(boot_wifi_ms) == 0) {
+          id(boot_wifi_ms) = millis();
+          ESP_LOGI("zeitautomatik", "WiFi verbunden @ %" PRIu32 " ms", id(boot_wifi_ms));
+        }
+    - script.execute: sntp_anstossen
+    - if:
+        condition:
+          lambda: 'return !yeelight_wifi_trace::had_fast_connect();'
+        then:
+          - delay: 500ms
+          - lambda: |-
+              // Nach frischem Build/OTA fast_connect (Kanal + BSSID) direkt ins NVS sichern, statt 60 s zu warten.
+              global_preferences->sync();
+
+api:
+  on_client_connected:
+    - lambda: |-
+        if (id(boot_api_ms) == 0) {
+          id(boot_api_ms) = millis();
+        }
+    - script.execute: boot_timing_melden
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: "CET-1CEST,M3.5.0,M10.5.0/3"
+    update_interval: 1h
+    servers:
+      - ${ntp_server}
+      - ${ntp_fallback}
+    on_time_sync:
+      - lambda: |-
+          if (id(boot_sntp_ms) == 0) {
+            id(boot_sntp_ms) = millis();
+            const auto t = id(sntp_time).now();
+            ESP_LOGI("zeitautomatik", "SNTP sync @ %" PRIu32 " ms (%02d:%02d:%02d %s)",
+                     id(boot_sntp_ms), t.hour, t.minute, t.second,
+                     t.is_dst ? "MESZ" : "MEZ");
+          }
+      - script.execute: entscheide_licht
+      - script.execute: boot_timing_melden
+
+select:
+  - platform: template
+    id: einschaltmodus
+    name: "Einschaltmodus"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_option: "Zeitautomatik (20/22–7 Uhr)"
+    options:
+      - "Zeitautomatik (20/22–7 Uhr)"
+      - "Immer Taglicht"
+      - "Immer Mondlicht"
+
+number:
+  - platform: template
+    id: startup_wait_ms
+    name: "Startverzögerung"
+    entity_category: config
+    unit_of_measurement: "ms"
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 1200
+    min_value: 0
+    max_value: 2000
+    step: 50
+
+text_sensor:
+  - platform: template
+    id: boot_timing
+    name: "Boot-Timing"
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: template
+    id: wifi_trace
+    name: "WiFi-Trace"
+    entity_category: diagnostic
+    update_interval: never
+
+button:
+  - platform: restart
+    name: "Neustart"
+    entity_category: diagnostic
+
+sensor:
+  - platform: template
+    id: leistung_geschatzt
+    name: "Leistung geschätzt"
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 1s
+    lambda: |-
+      return yeelight_power::estimate_watts(
+          id(ceiling_light), id(night_light),
+          ${watt_standby}f, ${watt_warm}f, ${watt_cold}f, ${watt_night}f);
+    filters:
+      - or:
+          - delta: 0.1
+          - heartbeat: 60s
+
+  - platform: integration
+    id: verbrauch_geschatzt
+    name: "Verbrauch seit Start geschätzt"
+    sensor: leistung_geschatzt
+    time_unit: h
+    integration_method: left
+    restore: false
+    unit_of_measurement: "Wh"
+    device_class: energy
+    state_class: total_increasing
+    accuracy_decimals: 2
+
+script:
+  - id: sntp_anstossen
+    mode: restart
+    then:
+      - lambda: |-
+          if (!id(sntp_time).now().is_valid()) {
+            yeelight_sntp::kick();
+          }
+      - delay: 250ms
+      - lambda: |-
+          if (!id(sntp_time).now().is_valid()) {
+            yeelight_sntp::kick();
+          }
+      - delay: 350ms
+      - lambda: |-
+          if (!id(sntp_time).now().is_valid()) {
+            yeelight_sntp::kick();
+          }
+      - delay: 1400ms
+      - lambda: |-
+          if (!id(sntp_time).now().is_valid()) {
+            yeelight_sntp::kick();
+          }
+
+  - id: kurzschalter_loeschen
+    mode: restart
+    then:
+      - delay: 4s
+      - lambda: |-
+          auto pref = global_preferences->make_preference<uint8_t>(fnv1_hash("mondschalter"), true);
+          uint8_t kurz = 0;
+          if (pref.load(&kurz) && kurz != 0) {
+            kurz = 0;
+            pref.save(&kurz);
+            global_preferences->sync();
+          }
+
+  - id: entscheide_licht
+    mode: single
+    then:
+      - lambda: |-
+          if (!id(wandstart)) return;
+          const bool was_waiting = id(wartet_auf_zeit);
+
+          // Manuelles Einschalten während des Wartens bricht die Automatik sofort ab.
+          if (was_waiting && (id(ceiling_light).remote_values.is_on() || id(night_light).remote_values.is_on())) {
+            id(wartet_auf_zeit) = false;
+            id(wandstart) = false;
+            return;
+          }
+
+          const auto now = id(sntp_time).now();
+          const bool has_time = now.is_valid();
+          const uint32_t wait_ms =
+              std::isnan(id(startup_wait_ms).state) ? 1200U : (uint32_t) id(startup_wait_ms).state;
+
+          if (was_waiting && !has_time && millis() < wait_ms) return;
+          if (!was_waiting && !has_time) return;
+
+          // Nach 60 s nicht mehr überraschend umschalten.
+          if (!was_waiting && millis() > 60000) {
+            id(wandstart) = false;
+            return;
+          }
+
+          bool scheduled_night = true;  // Sicherer Fallback bei Timeout ohne Zeit: Mondlicht
+          if (has_time) {
+            const int start_hour = now.is_dst ? 22 : 20;
+            scheduled_night = (now.hour >= start_hour || now.hour < 7);
+            id(wandstart) = false;
+            if (id(boot_decision_ms) == 0) id(boot_decision_ms) = millis();
+          }
+
+          id(wartet_auf_zeit) = false;
+          const bool mond = scheduled_night != id(anderes_licht);
+          const uint32_t trans_ms = was_waiting ? 0U : 400U;
+
+          if (was_waiting) {
+            // Erstes Einschalten direkt aus dem Dunkeln (kein unnötiger Flash-Write)
+            auto off = mond ? id(ceiling_light).turn_off() : id(night_light).turn_off();
+            off.set_transition_length(0);
+            off.set_save(false);
+            off.perform();
+            auto on = mond ? id(night_light).turn_on() : id(ceiling_light).turn_on();
+            on.set_transition_length(0);
+            on.set_save(false);
+            on.perform();
+            if (id(boot_light_ms) == 0) id(boot_light_ms) = millis();
+          } else {
+            // Späte Korrektur nach Timeout oder bei Startverzögerung 0 ms: nur umschalten,
+            // wenn das jeweils andere Licht tatsächlich noch an ist.
+            if (mond && id(ceiling_light).remote_values.is_on()) {
+              auto off = id(ceiling_light).turn_off();
+              off.set_transition_length(trans_ms);
+              off.set_save(false);
+              off.perform();
+              auto on = id(night_light).turn_on();
+              on.set_transition_length(trans_ms);
+              on.set_save(false);
+              on.perform();
+            } else if (!mond && id(night_light).remote_values.is_on()) {
+              auto off = id(night_light).turn_off();
+              off.set_transition_length(trans_ms);
+              off.set_save(false);
+              off.perform();
+              auto on = id(ceiling_light).turn_on();
+              on.set_transition_length(trans_ms);
+              on.set_save(false);
+              on.perform();
+            }
+          }
+
+          ESP_LOGI("zeitautomatik", "Entscheidung: %s (Quelle=%s, warten=%s, kurz=%s) @ %" PRIu32 " ms",
+                   mond ? "Mondlicht" : "Hauptlicht",
+                   has_time ? "SNTP" : "Timeout-Fallback",
+                   was_waiting ? "ja" : "nein",
+                   id(anderes_licht) ? "ja" : "nein",
+                   millis());
+      - script.execute: boot_timing_melden
+
+  - id: boot_timing_melden
+    mode: restart
+    then:
+      - lambda: |-
+          char buf[128];
+          snprintf(buf, sizeof(buf),
+                   "Init %" PRIu32 "ms | WiFi %" PRIu32 "ms | SNTP %" PRIu32 "ms | Licht %" PRIu32 "ms | API %" PRIu32 "ms",
+                   id(boot_init_ms), id(boot_wifi_ms), id(boot_sntp_ms),
+                   id(boot_light_ms), id(boot_api_ms));
+          id(boot_timing).publish_state(buf);
+          char wbuf[160];
+          yeelight_wifi_trace::format(wbuf, sizeof(wbuf));
+          id(wifi_trace).publish_state(wbuf);

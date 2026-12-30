@@ -1,0 +1,10 @@
+substitutions:
+  name: yeelight-ceiling15
+  friendly_name: Yeelight Ceiling 15
+  ip: !secret lamp_ip
+  ntp_server: !secret ntp_server
+  kurzschalten: "false"
+
+packages:
+  basis: !include yeelight/ceiling15.yaml
+  zeitautomatik: !include yeelight/zeitautomatik.yaml

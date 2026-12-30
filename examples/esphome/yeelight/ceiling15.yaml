@@ -1,0 +1,120 @@
+# Gemeinsame Basis für Yeelight YLXD42YL (yeelink.light.ceiling15), ESP32 mit einem Kern.
+# Vorlage: github.com/syssi/esphome-yeelight-ceiling-light, yeelink_light_ceiling15.yaml (a523453).
+# Angepasst für die Zeitautomatik und konfigurierbare Netzparameter.
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32doit-devkit-v1
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      # Der Chip hat nur einen Kern.
+      CONFIG_FREERTOS_UNICORE: y
+      # Die Partitionstabelle von Yeelight (bleibt beim Netzwerk-Flash stehen) hat evtl. keine MD5.
+      # Ohne diese Zeile: stille Bootschleife, nur per UART zu retten.
+      CONFIG_PARTITION_TABLE_MD5: n
+    advanced:
+      ignore_efuse_mac_crc: true
+      ignore_efuse_custom_mac: true
+
+external_components:
+  # fester Stand, damit ein späterer Build nicht ungefragt anderen Code holt
+  - source: github://syssi/esphome-yeelight-ceiling-light@a5234531581dc982b988c6551e37ade131330ef5
+    components: [yeelight_cct]
+
+logger:
+  level: DEBUG
+  baud_rate: 0
+
+api:
+  encryption:
+    key: !secret api_key
+  # Kein Neustart, wenn HA fehlt: nach jedem Neustart geht das Licht an (restore_mode unten).
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    # verschlüsselt mit dem API-Schlüssel (statt Passwort, ESPHome ≥ 2026.9)
+    encryption:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  min_auth_mode: WPA2
+  reboot_timeout: 0s
+  # Schnell im WLAN nach Strom an: letzter Access Point + Kanal aus dem Flash (kein Suchlauf; ist er weg,
+  # sucht die Lampe normal), feste IP statt DHCP, kein Stromsparen. IP im Router reservieren.
+  fast_connect: true
+  power_save_mode: none
+  manual_ip:
+    static_ip: ${ip}
+    gateway: !secret gateway
+    subnet: 255.255.255.0
+    dns1: !secret dns1
+    dns2: !secret dns2
+  # Direkter Zugriff per IP über VLAN-Grenzen hinweg
+  use_address: ${ip}
+  # Rettungsweg bei falschen WLAN-Daten, sonst bliebe nur UART
+  ap:
+    ssid: "${friendly_name} Fallback"
+    password: !secret fallback_password
+
+captive_portal:
+
+output:
+  # 10 kHz wie in der Originalfirmware
+  - platform: ledc
+    pin: GPIO19
+    id: output_warm
+    frequency: 10kHz
+    min_power: 8%
+    zero_means_zero: true
+  - platform: ledc
+    pin: GPIO21
+    id: output_cold
+    frequency: 10kHz
+    min_power: 8%
+    zero_means_zero: true
+  - platform: ledc
+    pin: GPIO23
+    id: output_nightlight
+    frequency: 20kHz
+
+light:
+  # Mischung Warm/Kalt aus der Originalfirmware 2.0.6_0023
+  - platform: yeelight_cct
+    name: "Licht"
+    id: ceiling_light
+    # Strom am Wandschalter an = Licht an, mit letzter Helligkeit und Farbe (ESPHome-Standard wäre: aus)
+    restore_mode: RESTORE_AND_ON
+    warm_white: output_warm
+    cold_white: output_cold
+    interpolation: quadratic
+    min_share: 8%
+    min_brightness: 15%
+    mixing_table:
+      - {color_temperature: 2700 K, warm_white: 100%, cold_white: 0%}
+      - {color_temperature: 3000 K, warm_white: 85.74%, cold_white: 8.08%}
+      - {color_temperature: 3200 K, warm_white: 81.08%, cold_white: 16.45%}
+      - {color_temperature: 3400 K, warm_white: 74.87%, cold_white: 23.44%}
+      - {color_temperature: 4000 K, warm_white: 56.14%, cold_white: 43.58%}
+      - {color_temperature: 4500 K, warm_white: 42.61%, cold_white: 57.41%}
+      - {color_temperature: 5000 K, warm_white: 30.32%, cold_white: 69.23%}
+      - {color_temperature: 5500 K, warm_white: 20.42%, cold_white: 77.93%}
+      - {color_temperature: 5800 K, warm_white: 17.50%, cold_white: 80.40%}
+      - {color_temperature: 6000 K, warm_white: 11.30%, cold_white: 85.94%}
+      - {color_temperature: 6500 K, warm_white: 0%, cold_white: 100%}
+    on_turn_on:
+      - light.turn_off: night_light
+  - platform: monochromatic
+    name: "Nachtlicht"
+    id: night_light
+    output: output_nightlight
+    gamma_correct: 0
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - light.turn_off: ceiling_light

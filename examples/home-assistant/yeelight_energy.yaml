@@ -1,0 +1,205 @@
+# Beispiel-IDs 020000000001 und 020000000002 durch LampEnergy.Id ersetzen.
+# Als Home-Assistant-Paket einbinden. Die Zähler werden von HA wiederhergestellt.
+# V21 sendet absolute Werte pro Start. Nur Nachrichten mit gültiger Zeit zählen.
+template:
+  - triggers:
+      - trigger: mqtt
+        topic: "stat/+/LAMPENERGY"
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set e = trigger.payload_json.get('LampEnergy', {}) if trigger.payload_json is mapping else {} %}
+          {{ e is mapping and e.get('Id') == '020000000001'
+             and e.get('Session',0) | int(0) > 0
+             and e.get('Wh',-1) | float(-1) >= 0
+             and e.get('DayS',-1) | int(-1) >= 0
+             and e.get('NightS',-1) | int(-1) >= 0 }}
+    sensor:
+      - name: "Yeelight A Verbrauch geschätzt"
+        unique_id: yeelight_a_wh
+        default_entity_id: sensor.yeelight_a_wh
+        device_class: energy
+        state_class: total_increasing
+        unit_of_measurement: "kWh"
+        state: >-
+          {% set e = trigger.payload_json.LampEnergy %}
+          {% set same = this.attributes.get('session',0) | int(0) == e.Session | int(0) %}
+          {% set last = this.attributes.get('raw',0) | float(0) if same else 0 %}
+          {% set base = this.attributes.get('base',0) | float(0) %}
+          {% set previous = this.attributes.get('raw',0) | float(0) %}
+          {{ ((base + (0 if same else previous) + [last,e.Wh | float(0)] | max) / 1000) | round(9) }}
+        attributes:
+          session: "{{ trigger.payload_json.LampEnergy.Session | int(0) }}"
+          raw: >-
+            {% set e = trigger.payload_json.LampEnergy %}
+            {% set same = this.attributes.get('session',0) | int(0) == e.Session | int(0) %}
+            {{ [this.attributes.get('raw',0) | float(0) if same else 0,e.Wh | float(0)] | max }}
+          base: >-
+            {% set same = this.attributes.get('session',0) | int(0) == trigger.payload_json.LampEnergy.Session | int(0) %}
+            {{ (this.attributes.get('base',0) | float(0) + (0 if same else this.attributes.get('raw',0) | float(0))) | round(6) }}
+      - name: "Yeelight A Tageslicht"
+        unique_id: yeelight_a_days
+        default_entity_id: sensor.yeelight_a_days
+        device_class: duration
+        state_class: total_increasing
+        unit_of_measurement: "h"
+        state: >-
+          {% set e = trigger.payload_json.LampEnergy %}
+          {% set same = this.attributes.get('session',0) | int(0) == e.Session | int(0) %}
+          {% set last = this.attributes.get('raw',0) | float(0) if same else 0 %}
+          {% set base = this.attributes.get('base',0) | float(0) %}
+          {% set previous = this.attributes.get('raw',0) | float(0) %}
+          {{ ((base + (0 if same else previous) + [last,e.DayS | float(0)] | max) / 3600) | round(9) }}
+        attributes:
+          session: "{{ trigger.payload_json.LampEnergy.Session | int(0) }}"
+          raw: >-
+            {% set e = trigger.payload_json.LampEnergy %}
+            {% set same = this.attributes.get('session',0) | int(0) == e.Session | int(0) %}
+            {{ [this.attributes.get('raw',0) | float(0) if same else 0,e.DayS | float(0)] | max }}
+          base: >-
+            {% set same = this.attributes.get('session',0) | int(0) == trigger.payload_json.LampEnergy.Session | int(0) %}
+            {{ (this.attributes.get('base',0) | float(0) + (0 if same else this.attributes.get('raw',0) | float(0))) | round(6) }}
+      - name: "Yeelight A Mondlicht"
+        unique_id: yeelight_a_nights
+        default_entity_id: sensor.yeelight_a_nights
+        device_class: duration
+        state_class: total_increasing
+        unit_of_measurement: "h"
+        state: >-
+          {% set e = trigger.payload_json.LampEnergy %}
+          {% set same = this.attributes.get('session',0) | int(0) == e.Session | int(0) %}
+          {% set last = this.attributes.get('raw',0) | float(0) if same else 0 %}
+          {% set base = this.attributes.get('base',0) | float(0) %}
+          {% set previous = this.attributes.get('raw',0) | float(0) %}
+          {{ ((base + (0 if same else previous) + [last,e.NightS | float(0)] | max) / 3600) | round(9) }}
+        attributes:
+          session: "{{ trigger.payload_json.LampEnergy.Session | int(0) }}"
+          raw: >-
+            {% set e = trigger.payload_json.LampEnergy %}
+            {% set same = this.attributes.get('session',0) | int(0) == e.Session | int(0) %}
+            {{ [this.attributes.get('raw',0) | float(0) if same else 0,e.NightS | float(0)] | max }}
+          base: >-
+            {% set same = this.attributes.get('session',0) | int(0) == trigger.payload_json.LampEnergy.Session | int(0) %}
+            {{ (this.attributes.get('base',0) | float(0) + (0 if same else this.attributes.get('raw',0) | float(0))) | round(6) }}
+  - triggers:
+      - trigger: mqtt
+        topic: "stat/+/LAMPENERGY"
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set e = trigger.payload_json.get('LampEnergy', {}) if trigger.payload_json is mapping else {} %}
+          {{ e is mapping and e.get('Id') == '020000000002'
+             and e.get('Session',0) | int(0) > 0
+             and e.get('Wh',-1) | float(-1) >= 0
+             and e.get('DayS',-1) | int(-1) >= 0
+             and e.get('NightS',-1) | int(-1) >= 0 }}
+    sensor:
+      - name: "Yeelight B Verbrauch geschätzt"
+        unique_id: yeelight_b_wh
+        default_entity_id: sensor.yeelight_b_wh
+        device_class: energy
+        state_class: total_increasing
+        unit_of_measurement: "kWh"
+        state: >-
+          {% set e = trigger.payload_json.LampEnergy %}
+          {% set same = this.attributes.get('session',0) | int(0) == e.Session | int(0) %}
+          {% set last = this.attributes.get('raw',0) | float(0) if same else 0 %}
+          {% set base = this.attributes.get('base',0) | float(0) %}
+          {% set previous = this.attributes.get('raw',0) | float(0) %}
+          {{ ((base + (0 if same else previous) + [last,e.Wh | float(0)] | max) / 1000) | round(9) }}
+        attributes:
+          session: "{{ trigger.payload_json.LampEnergy.Session | int(0) }}"
+          raw: >-
+            {% set e = trigger.payload_json.LampEnergy %}
+            {% set same = this.attributes.get('session',0) | int(0) == e.Session | int(0) %}
+            {{ [this.attributes.get('raw',0) | float(0) if same else 0,e.Wh | float(0)] | max }}
+          base: >-
+            {% set same = this.attributes.get('session',0) | int(0) == trigger.payload_json.LampEnergy.Session | int(0) %}
+            {{ (this.attributes.get('base',0) | float(0) + (0 if same else this.attributes.get('raw',0) | float(0))) | round(6) }}
+      - name: "Yeelight B Tageslicht"
+        unique_id: yeelight_b_days
+        default_entity_id: sensor.yeelight_b_days
+        device_class: duration
+        state_class: total_increasing
+        unit_of_measurement: "h"
+        state: >-
+          {% set e = trigger.payload_json.LampEnergy %}
+          {% set same = this.attributes.get('session',0) | int(0) == e.Session | int(0) %}
+          {% set last = this.attributes.get('raw',0) | float(0) if same else 0 %}
+          {% set base = this.attributes.get('base',0) | float(0) %}
+          {% set previous = this.attributes.get('raw',0) | float(0) %}
+          {{ ((base + (0 if same else previous) + [last,e.DayS | float(0)] | max) / 3600) | round(9) }}
+        attributes:
+          session: "{{ trigger.payload_json.LampEnergy.Session | int(0) }}"
+          raw: >-
+            {% set e = trigger.payload_json.LampEnergy %}
+            {% set same = this.attributes.get('session',0) | int(0) == e.Session | int(0) %}
+            {{ [this.attributes.get('raw',0) | float(0) if same else 0,e.DayS | float(0)] | max }}
+          base: >-
+            {% set same = this.attributes.get('session',0) | int(0) == trigger.payload_json.LampEnergy.Session | int(0) %}
+            {{ (this.attributes.get('base',0) | float(0) + (0 if same else this.attributes.get('raw',0) | float(0))) | round(6) }}
+      - name: "Yeelight B Mondlicht"
+        unique_id: yeelight_b_nights
+        default_entity_id: sensor.yeelight_b_nights
+        device_class: duration
+        state_class: total_increasing
+        unit_of_measurement: "h"
+        state: >-
+          {% set e = trigger.payload_json.LampEnergy %}
+          {% set same = this.attributes.get('session',0) | int(0) == e.Session | int(0) %}
+          {% set last = this.attributes.get('raw',0) | float(0) if same else 0 %}
+          {% set base = this.attributes.get('base',0) | float(0) %}
+          {% set previous = this.attributes.get('raw',0) | float(0) %}
+          {{ ((base + (0 if same else previous) + [last,e.NightS | float(0)] | max) / 3600) | round(9) }}
+        attributes:
+          session: "{{ trigger.payload_json.LampEnergy.Session | int(0) }}"
+          raw: >-
+            {% set e = trigger.payload_json.LampEnergy %}
+            {% set same = this.attributes.get('session',0) | int(0) == e.Session | int(0) %}
+            {{ [this.attributes.get('raw',0) | float(0) if same else 0,e.NightS | float(0)] | max }}
+          base: >-
+            {% set same = this.attributes.get('session',0) | int(0) == trigger.payload_json.LampEnergy.Session | int(0) %}
+            {{ (this.attributes.get('base',0) | float(0) + (0 if same else this.attributes.get('raw',0) | float(0))) | round(6) }}
+# Zeigt Wh seit lokaler Mitternacht. Der erste angefangene Tag beginnt bei Aktivierung.
+  - triggers:
+      - trigger: state
+        entity_id: sensor.yeelight_a_wh
+      - trigger: time
+        at: "00:00:00"
+    sensor:
+      - name: "Yeelight A Verbrauch heute geschätzt"
+        unique_id: yeelight_a_today
+        device_class: energy
+        state_class: total_increasing
+        unit_of_measurement: Wh
+        state: >-
+          {% set total = states('sensor.yeelight_a_wh') | float(-1) %}
+          {% set last = this.attributes.get('last',-1) | float(-1) %}
+          {% set today = now().date() | string %}
+          {% set prev = this.state | float(0) if this.attributes.get('date') == today else 0 %}
+          {{ (prev + (0 if last < 0 or total < 0 else [0,(total-last)*1000] | max)) | round(6) }}
+        attributes:
+          date: "{{ now().date() | string }}"
+          last: >-
+            {{ states('sensor.yeelight_a_wh') | float(this.attributes.get('last',-1) | float(-1)) }}
+  - triggers:
+      - trigger: state
+        entity_id: sensor.yeelight_b_wh
+      - trigger: time
+        at: "00:00:00"
+    sensor:
+      - name: "Yeelight B Verbrauch heute geschätzt"
+        unique_id: yeelight_b_today
+        device_class: energy
+        state_class: total_increasing
+        unit_of_measurement: Wh
+        state: >-
+          {% set total = states('sensor.yeelight_b_wh') | float(-1) %}
+          {% set last = this.attributes.get('last',-1) | float(-1) %}
+          {% set today = now().date() | string %}
+          {% set prev = this.state | float(0) if this.attributes.get('date') == today else 0 %}
+          {{ (prev + (0 if last < 0 or total < 0 else [0,(total-last)*1000] | max)) | round(6) }}
+        attributes:
+          date: "{{ now().date() | string }}"
+          last: >-
+            {{ states('sensor.yeelight_b_wh') | float(this.attributes.get('last',-1) | float(-1)) }}
