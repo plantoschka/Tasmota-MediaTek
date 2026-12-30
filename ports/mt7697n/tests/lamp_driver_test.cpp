@@ -17,8 +17,10 @@ enum {LOG_LEVEL_INFO,LOG_LEVEL_ERROR,LT_CW=10,LT_RGBWC=13,P_RGB_REMAP=0,LS_POWER
 struct {bool valid=false; unsigned hour=0,minute=0;} RtcTime;
 struct {uint32_t utc_time=0;} Rtc;
 void RtcGetDaylightSavingTimes(uint32_t) {}
-uint32_t RtcTimeZoneOffset(uint32_t) {return 3600;}
+uint32_t testOffset=3600;
+uint32_t RtcTimeZoneOffset(uint32_t) {return testOffset;}
 struct Config {
+  int timezone=99, toffset[2]={60,120};
   uint16_t lamp_night_start=9,lamp_night_end=10;
   uint8_t lamp_rtc_trust=1;
   uint8_t lamp_config_version=0,lamp_night=0,light_dimmer=100,poweronstate=3;
@@ -345,7 +347,7 @@ int main() {
   {
     // LampPowerOnMode: daylight after a power cut unless the last group is wanted.
     XdrvMailbox.data_len=0;CmndLampPowerOnMode();assert(response=="{\"LampPowerOnMode\":0}");
-    XdrvMailbox.data_len=1;XdrvMailbox.payload=4;CmndLampPowerOnMode();
+    XdrvMailbox.data_len=1;XdrvMailbox.payload=5;CmndLampPowerOnMode();
     assert(!Settings->lamp_power_on_mode);                            // out of range: unchanged
     auto boot=[&](uint32_t reason){
       reset_reason=reason;Xlgt12(FUNC_MODULE_INIT);Xlgt12(FUNC_PRE_INIT);
@@ -387,6 +389,16 @@ int main() {
     for (uint32_t u=1704067200u;u<4102444800u;u+=86400u)
       assert(setCalendar(u) && readCalendar()==u);
     calendar.rtc_day=31; calendar.rtc_mon=2;assert(!readCalendar());
+    set(CmndLampPowerOnMode,"4");assert(Settings->lamp_power_on_mode==4);
+    for (unsigned offset:{7200u,3600u}) {
+      testOffset=offset;
+      for (unsigned m=0;m<1440;m++) {
+        RtcTime={true,m/60,m%60};
+        assert(YlxdScheduledNight()==(m<420 || m>=(offset==7200 ? 1320u : 1200u)));
+      }
+    }
+    RtcTime.valid=false;
+    assert(YlxdScheduledNight() && YlxdPending);
     set(CmndLampPowerOnMode,"3");assert(Settings->lamp_power_on_mode==3);
     auto frame=[](){Xlgt12(FUNC_SET_CHANNELS);now+=600;Xlgt12(FUNC_LOOP);};
     Light.power=kAllOn;boot(REASON_DEFAULT_RST);frame();
@@ -415,6 +427,29 @@ int main() {
     boot(REASON_DEFAULT_RST);frame();
     assert(Settings->lamp_night && !YlxdClock.ready && rtc_init_calls==0);
     rtc_corepdn=true;
+    // A delayed domain must recover after NTP, even across millis rollover.
+    {
+      Clock test{};
+      const uint32_t saved=now;
+      now=UINT32_MAX-250;
+      rtc_init_calls=0;rtc_corepdn=false;
+      test.begin(false);
+      for (unsigned dt:{99u,1u,400u,1500u}) { now+=dt;test.poll(); }
+      assert(test.probes==4 && !rtc_init_calls && !test.ready);
+      rtc_corepdn=true;now+=3000;test.poll();
+      assert(test.ready && test.attempts==1 && test.initial==0 && test.last==2);
+      test.compare(1704103200);assert(test.written);
+      now+=60000;test.poll();assert(test.probes==5 && rtc_init_calls==1);
+      test=Clock{};rtc_init_calls=0;test.begin(false);
+      assert(!rtc_init_calls);rtc_fault=true;
+      for(int i=0;i<20;i++){now+=10000;test.poll();}
+      assert(test.probes==8 && rtc_init_calls==3 && !test.ready && test.result!=0);
+      test=Clock{};rtc_corepdn=false;rtc_fault=false;rtc_init_calls=0;
+      test.begin(true);
+      for(int i=0;i<20;i++){now+=10000;test.poll();}
+      assert(test.probes==8 && !rtc_init_calls);
+      rtc_corepdn=true;now=saved;
+    }
     // Duplicate FUNC_SET_CHANNELS mid-fade after Mode 3 group switch must not restart fade.
     RtcTime={true,11,0};Light.power=0;frame();
     RtcTime={true,22,0};Light.power=kAllOn;

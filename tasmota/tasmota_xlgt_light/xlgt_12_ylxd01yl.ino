@@ -83,20 +83,30 @@ void YlxdSelectNight(uint32_t night) {
 
 bool YlxdScheduledNight(void) {
   unsigned minute;
+  uint32_t schedule_utc=Rtc.utc_time;
   YlxdPending=!RtcTime.valid;
   if (RtcTime.valid) {
     minute=RtcTime.hour*60+RtcTime.minute;
   } else if (Settings->lamp_rtc_trust && YlxdClock.boot) {
     const uint32_t utc=YlxdClock.boot+uint32_t(millis()-YlxdClock.at)/1000;
+    schedule_utc=utc;
     RtcGetDaylightSavingTimes(utc);
     minute=((utc+RtcTimeZoneOffset(utc))/60)%1440;
   } else {
     return true;  // Unknown time: no bright daylight flash.
   }
+  if (Settings->lamp_power_on_mode==4) {
+    // Match the hallway schedule using Tasmota's configured DST rules.
+    const bool summer=Settings->timezone==99 &&
+        RtcTimeZoneOffset(schedule_utc)==uint32_t(Settings->toffset[1]*60);
+    return ylxd01yl::isNight(minute, (summer ? 22 : 20)*60, 7*60);
+  }
   return ylxd01yl::isNight(minute,Settings->lamp_night_start,Settings->lamp_night_end);
 }
 void YlxdClockPoll(void) {
-  if (Settings->lamp_power_on_mode!=3 || !RtcTime.valid) return;
+  if (Settings->lamp_power_on_mode<3) return;
+  if (YlxdWhiteSeen || !YlxdWhitePower()) YlxdClock.poll();
+  if (!RtcTime.valid) return;
   if (YlxdClock.ready && !YlxdClock.firstSync) YlxdClock.compare(Rtc.utc_time);
   if (YlxdPending && YlxdWhitePower()) {
     YlxdSwitchGroup(YlxdScheduledNight(),true);
@@ -105,10 +115,14 @@ void YlxdClockPoll(void) {
 void CmndLampClock(void) {
   Response_P(PSTR("{\"LampClock\":{\"Ready\":%u,\"BootUTC\":%u,\"SyncUTC\":%u,"
                   "\"Compared\":%u,\"ErrorSec\":%d,\"Written\":%u,\"Trust\":%u,"
-                  "\"TimeValid\":%u,\"Local\":\"%02u:%02u\",\"Pending\":%u}}"),
+                  "\"TimeValid\":%u,\"Local\":\"%02u:%02u\",\"Pending\":%u,"
+                  "\"CoreStart\":%u,\"CoreLast\":%u,\"CoreNow\":%u,\"Probes\":%u,"
+                  "\"LastMs\":%u,\"InitCalls\":%u,\"InitCode\":%d,\"ReadyMs\":%u}}"),
       YlxdClock.ready,YlxdClock.boot,YlxdClock.firstSync,YlxdClock.compared,
       YlxdClock.error,YlxdClock.written,Settings->lamp_rtc_trust,
-      RtcTime.valid,RtcTime.hour,RtcTime.minute,YlxdPending);
+      RtcTime.valid,RtcTime.hour,RtcTime.minute,YlxdPending,
+      YlxdClock.initial,YlxdClock.last,ylxd01yl::rtcDomainStatus(),YlxdClock.probes,
+      YlxdClock.lastMs,YlxdClock.attempts,YlxdClock.result,YlxdClock.firstReadyMs);
 }
 void CmndLampRtcTrust(void) {
   if (XdrvMailbox.data_len==1 && XdrvMailbox.data &&
@@ -295,13 +309,14 @@ void CmndLampNight(void) {
 // LampPowerOnMode 0: the white group starts as daylight after a power cut (default).
 // LampPowerOnMode 1: it starts with the group used last (daylight or night LED).
 // LampPowerOnMode 2: it starts as the night LED.
+// Mode 4 uses 20:00 standard or 22:00 daylight saving time until 07:00.
 // Mode 3 selects a group on cold start or a normal off-to-on transition.
 // Software restarts and OTA keep the last group.
 void CmndLampPowerOnMode(void) {
-  if (XdrvMailbox.data_len && XdrvMailbox.payload >= 0 && XdrvMailbox.payload <= 3) {
-    if (XdrvMailbox.payload==3 && Settings->lamp_power_on_mode!=3) {
+  if (XdrvMailbox.data_len && XdrvMailbox.payload >= 0 && XdrvMailbox.payload <= 4) {
+    if (XdrvMailbox.payload>=3 && Settings->lamp_power_on_mode<3) {
       YlxdClock=ylxd01yl::Clock{};
-      YlxdClock.begin();
+      YlxdClock.begin(Settings->lamp_rtc_trust);
     }
     YlxdPending=YlxdExplicit=false;
     Settings->lamp_power_on_mode = XdrvMailbox.payload;
@@ -400,7 +415,7 @@ bool Xlgt12(uint32_t function) {
         Settings->lamp_config_version=5;
       }
       if (Settings->lamp_rtc_trust!=1) Settings->lamp_rtc_trust=0;
-      if (Settings->lamp_power_on_mode > 3) Settings->lamp_power_on_mode = 0;
+      if (Settings->lamp_power_on_mode > 4) Settings->lamp_power_on_mode = 0;
       YlxdPending=YlxdExplicit=YlxdWasOn=false;
       YlxdFirstFrame=true;
       YlxdRequest={};
@@ -410,13 +425,13 @@ bool Xlgt12(uint32_t function) {
       YlxdRequest.ambient_brightness=0xffffffff;
 #endif
       YlxdClock=ylxd01yl::Clock{};
-      if (Settings->lamp_power_on_mode==3) YlxdClock.begin();
+      if (Settings->lamp_power_on_mode>=3) YlxdClock.begin(Settings->lamp_rtc_trust);
       // After a power cut (wall switch, relay) start as daylight (LampPowerOnMode 0) or the
       // night LED (2); 1 keeps the last group. The group is switched in FUNC_PRE_INIT, once
       // the light state holds the dimmers.
       YlxdPowerOnGroup = -1;
       if (ResetReason() == REASON_DEFAULT_RST && Settings->lamp_power_on_mode != 1) {
-        YlxdPowerOnGroup = Settings->lamp_power_on_mode==3 ? YlxdScheduledNight() :
+        YlxdPowerOnGroup = Settings->lamp_power_on_mode>=3 ? YlxdScheduledNight() :
                            (Settings->lamp_power_on_mode == 2 ? 1 : 0);
       }
       Settings->flag3.pwm_multi_channels = false;
@@ -441,7 +456,7 @@ bool Xlgt12(uint32_t function) {
       return true;
     case FUNC_SET_CHANNELS: {
       const bool power=YlxdWhitePower();
-      if (Settings->lamp_power_on_mode==3) {
+      if (Settings->lamp_power_on_mode>=3) {
         if (!power) YlxdPending=false;
         else if (!YlxdWasOn && !YlxdFirstFrame && !YlxdExplicit)
           YlxdSwitchGroup(YlxdScheduledNight(),false);

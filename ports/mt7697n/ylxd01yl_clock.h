@@ -52,28 +52,51 @@ inline bool setCalendar(uint32_t utc) {
   if (hal_rtc_set_time(&t)!=HAL_RTC_STATUS_OK) return false;
   return uint32_t(readCalendar()-utc)<=1;
 }
-inline bool rtcDomainReady() {
+inline uint32_t rtcDomainStatus() {
 #if defined(__arm__) && !defined(__APPLE__) && defined(TASMOTA_PLATFORM_MT7697N)
   // low_hal_rtc.o's halRTCUnlock() spins 16,777,217 iterations polling bit 1
   // (RTC_COREPDN_G_ENABLE) of IOT_RTC_COREPDN_ADDR (0x830C0100). On boards
   // without a powered VRTC/32k domain this stalls cold boot for seconds before
   // light-on. Probe the hardware bit non-blockingly first.
-  return (*reinterpret_cast<const volatile uint32_t*>(0x830C0100u) & 2u) != 0;
+  return *reinterpret_cast<const volatile uint32_t*>(0x830C0100u);
 #else
-  return hal_rtc_corepdn_ready();
+  return hal_rtc_corepdn_ready() ? 2u : 0u;
 #endif
 }
 struct Clock {
   bool ready=false, compared=false, written=false;
   uint32_t boot=0, at=0, firstSync=0;
   int32_t error=0;
-  void begin() {
-    ready=rtcDomainReady() && hal_rtc_init()==HAL_RTC_STATUS_OK;
-    boot=ready ? readCalendar() : 0;
+  uint32_t initial=0, last=0, started=0, lastMs=0, firstReadyMs=0;
+  uint8_t probes=0, attempts=0;
+  int result=0;
+  void sample(uint32_t now, bool allowInit) {
+    last=rtcDomainStatus();
+    lastMs=now;
+    if (!probes++) initial=last;
+    if (!(last & 2u) || !allowInit || attempts>=3) return;
+    ++attempts;
+    result=hal_rtc_init();
+    if (result!=HAL_RTC_STATUS_OK) return;
+    ready=true;
+    firstReadyMs=millis();
+    boot=readCalendar();
     at=millis();
   }
+  __attribute__((noinline)) void begin(bool trust) {
+    started=millis();
+    // Only the explicit pre-sync clock override needs the calendar before light.
+    sample(started,trust);
+  }
+  void poll() {
+    static constexpr uint32_t due[]={100,500,2000,5000,15000,30000,60000};
+    if (ready || !probes || probes>sizeof(due)/sizeof(due[0])) return;
+    const uint32_t now=millis();
+    if (uint32_t(now-started)<due[probes-1] || uint32_t(now-lastMs)<100) return;
+    sample(now,true);
+  }
   void compare(uint32_t utc) {
-    if (firstSync || !ready || !utc) return;
+    if (firstSync || !ready || !utc || !(rtcDomainStatus() & 2u)) return;
     firstSync=utc;
     if (boot) {
       error=int32_t(int64_t(boot)+uint32_t(millis()-at)/1000-utc);
