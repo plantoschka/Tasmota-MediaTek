@@ -69,8 +69,12 @@ tasmota-qemu
 # Local MediaTek investigation material (SDK/downloads normally live outside checkout)
 /RnD/
 /private/
+/privat-*/
 /vendor/
 /downloads/
+/releases/
+/ports/mt7697n/build/
+*.dmp
 *.pcap
 *.pcapng
 *.su
