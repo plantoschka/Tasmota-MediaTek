@@ -720,6 +720,9 @@ void CmndJsonPP(void) {
 
 void CmndPower(void)
 {
+#if defined(USE_LIGHT) && defined(USE_YLXD01YL_LIGHT)
+  if (XdrvMailbox.payload == POWER_ON) YlxdManualPowerOn(XdrvMailbox.index);
+#endif
   if ((XdrvMailbox.index > 0) && (XdrvMailbox.index <= TasmotaGlobal.devices_present)) {
     if ((XdrvMailbox.payload < POWER_OFF) || (XdrvMailbox.payload > POWER_BLINK_STOP)) {
       XdrvMailbox.payload = POWER_SHOW_STATE;

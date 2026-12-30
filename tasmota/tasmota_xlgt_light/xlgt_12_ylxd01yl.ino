@@ -86,7 +86,18 @@ void YlxdSwitchGroup(uint32_t night, bool publish) {
 }
 static ylxd01yl::Clock YlxdClock;
 static bool YlxdPending, YlxdExplicit, YlxdWasOn, YlxdFirstFrame;
+static bool YlxdWaiting, YlxdInstant;
+static unsigned YlxdHeldDimmer, YlxdHeldCT;
+void YlxdCancelWait(void) {
+  if (!YlxdWaiting) return;
+  YlxdWaiting=YlxdPending=false;
+  YlxdInstant=Light.update=true;
+}
+void YlxdManualPowerOn(unsigned device) {
+  if (!device || device==kYlxdWhiteDevice) YlxdCancelWait();
+}
 void YlxdSelectNight(uint32_t night) {
+  YlxdCancelWait();
   YlxdExplicit=!YlxdWhitePower();
   YlxdPending=false;
   YlxdSwitchGroup(night, true);
@@ -113,20 +124,6 @@ bool YlxdScheduledNight(void) {
     return ylxd01yl::isNight(minute, (summer ? 22 : 20)*60, 7*60);
   }
   return ylxd01yl::isNight(minute,Settings->lamp_night_start,Settings->lamp_night_end);
-}
-void YlxdClockPoll(void) {
-  if (Settings->lamp_power_on_mode<3) return;
-  if (YlxdWhiteSeen || !YlxdWhitePower()) YlxdClock.poll();
-  if (!RtcTime.valid) return;
-  if (YlxdClock.ready && !YlxdClock.firstSync) YlxdClock.compare(Rtc.utc_time);
-  if (YlxdPending && YlxdWhitePower()) {
-    const bool night=YlxdScheduledNight();
-    auto& timing=mt7697::bootTimes();
-    timing.mark(timing.decision,millis());
-    if (night==bool(Settings->lamp_night) && !YlxdFade.active() && YlxdWhiteSeen)
-      timing.mark(timing.settled,millis());
-    YlxdSwitchGroup(night,true);
-  }
 }
 void CmndLampClock(void) {
   Response_P(PSTR("{\"LampClock\":{\"Ready\":%u,\"BootUTC\":%u,\"SyncUTC\":%u,"
@@ -187,7 +184,7 @@ int YlxdJsonInt(const char* data, const char* key) {
 // white group powered. State goes retained to stat/<topic>/NIGHTLIGHT on every change.
 struct { int16_t state=-1, brightness=-1; } YlxdNightPublished;
 void YlxdNightLightRefresh(void) { YlxdNightPublished.state = -1; }
-bool YlxdNightLightOn(void) { return Settings->lamp_night && YlxdWhitePower(); }
+bool YlxdNightLightOn(void) { return !YlxdWaiting && Settings->lamp_night && YlxdWhitePower(); }
 uint8_t YlxdNightLightBrightness(void) {
   return Settings->lamp_night ? YlxdWhiteDimmer() : Settings->lamp_night_dimmer;
 }
@@ -251,7 +248,7 @@ void CmndLampNightLight(void) {
 // State goes retained to stat/<topic>/DAYLIGHT on every change.
 struct { int16_t state=-1, brightness=-1; int32_t kelvin=-1; } YlxdDayPublished;
 void YlxdDayLightRefresh(void) { YlxdDayPublished.state = -1; }
-bool YlxdDayLightOn(void) { return !Settings->lamp_night && YlxdWhitePower(); }
+bool YlxdDayLightOn(void) { return !YlxdWaiting && !Settings->lamp_night && YlxdWhitePower(); }
 uint8_t YlxdDayLightBrightness(void) {
   return Settings->lamp_night ? Settings->lamp_day_dimmer : YlxdWhiteDimmer();
 }
@@ -334,11 +331,69 @@ void CmndLampPowerOnMode(void) {
       YlxdClock=ylxd01yl::Clock{};
       YlxdClock.begin(Settings->lamp_rtc_trust);
     }
+    YlxdCancelWait();
     YlxdPending=YlxdExplicit=false;
     Settings->lamp_power_on_mode = XdrvMailbox.payload;
     if (Settings->save_data) TasmotaGlobal.save_data_counter = 2;
   }
   Response_P(PSTR("{\"LampPowerOnMode\":%u}"), Settings->lamp_power_on_mode);
+}
+void YlxdWhiteFrame(bool power, uint32_t duration, uint32_t now) {
+  const unsigned dimmer=YlxdWhiteDimmer();
+  const unsigned kelvin=YlxdKelvin(light_state.getCT());
+  const auto target=ylxd01yl::target(kelvin,power ? dimmer : 0,Settings->lamp_night);
+  if (!ylxd01yl::equal(YlxdRequest.white,target) ||
+      YlxdRequest.white_brightness!=(power?dimmer:0) || YlxdRequest.night!=Settings->lamp_night) {
+    YlxdRequest.white=target; YlxdRequest.white_brightness=power?dimmer:0;
+    YlxdRequest.night=Settings->lamp_night;
+    YlxdFade.set(target,Settings->lamp_night,power?dimmer:0,duration,now);
+  }
+}
+void YlxdClockPoll(void) {
+  if (YlxdWaiting && !YlxdFirstFrame) {
+    if (!YlxdWhitePower()) {
+      YlxdWaiting=YlxdPending=false;
+    } else if (YlxdWhiteDimmer()!=YlxdHeldDimmer || light_state.getCT()!=YlxdHeldCT) {
+      YlxdCancelWait();
+    } else if (RtcTime.valid || millis()>=Settings->lamp_startup_wait) {
+      YlxdWaiting=false;
+      const bool night=!RtcTime.valid || YlxdScheduledNight();
+      if (RtcTime.valid) {
+        auto& timing=mt7697::bootTimes();
+        timing.mark(timing.decision,millis());
+      }
+      YlxdSwitchGroup(night,true);
+      YlxdWhiteFrame(true,0,millis());
+      YlxdApply();
+    }
+  }
+  if (Settings->lamp_power_on_mode<3 || YlxdWaiting) return;
+  if (YlxdWhiteSeen || !YlxdWhitePower()) YlxdClock.poll();
+  if (!RtcTime.valid) return;
+  if (YlxdClock.ready && !YlxdClock.firstSync) YlxdClock.compare(Rtc.utc_time);
+  if (YlxdPending && YlxdWhitePower()) {
+    const bool night=YlxdScheduledNight();
+    auto& timing=mt7697::bootTimes();
+    timing.mark(timing.decision,millis());
+    if (night==bool(Settings->lamp_night) && !YlxdFade.active() && YlxdWhiteSeen)
+      timing.mark(timing.settled,millis());
+    YlxdSwitchGroup(night,true);
+  }
+}
+void CmndLampStartupWait(void) {
+  if (XdrvMailbox.data_len>0 && XdrvMailbox.data_len<=4) {
+    unsigned ms=0;
+    for (unsigned i=0;i<unsigned(XdrvMailbox.data_len);i++) {
+      const unsigned digit=XdrvMailbox.data[i]-'0';
+      if (digit>9) { ms=1201; break; }
+      ms=ms*10+digit;
+    }
+    if (ms<=1200 && Settings->lamp_startup_wait!=ms) {
+      Settings->lamp_startup_wait=ms;
+      if (Settings->save_data) TasmotaGlobal.save_data_counter=2;
+    }
+  }
+  Response_P(PSTR("{\"LampStartupWait\":%u}"),Settings->lamp_startup_wait);
 }
 void CmndLampAssoc(void) {
   const auto& t=mt7697::joinTiming();
@@ -391,7 +446,7 @@ void CmndLampBoot(void) {
   Response_P(PSTR("{\"LampBoot\":{\"FirstWhiteMs\":%u,\"WifiStartMs\":%u,\"JoinIssuedMs\":%u,"
                   "\"LinkMs\":%u,\"IpReadyMs\":%u,\"NtpSentMs\":%u,\"NtpReplyMs\":%u,"
                   "\"SyncMs\":%u,\"NtpSends\":%u,\"FirstNightMs\":%u,\"FirstDayMs\":%u,"
-                  "\"DecisionMs\":%u,\"SettledMs\":%u}}"),
+                  "\"DecisionMs\":%u,\"SettledMs\":%u,\"Revision\":20}}"),
       YlxdFirstWhiteMs,b.wifi,b.scan,b.link,b.ip,b.sent,b.reply,b.sync,b.sends,
       b.firstNight,b.firstDay,b.decision,b.settled);
 }
@@ -420,10 +475,10 @@ void CmndLampStatus(void) {
   if (YlxdWhiteSeen) ResponseAppend_P(PSTR(",\"FirstWhiteMs\":%u"),YlxdFirstWhiteMs);
   ResponseAppend_P(PSTR("}}"));
 }
-const char kYlxdCommands[] PROGMEM = "Lamp|Night|Status|NightLight|DayLight|PowerOnMode|NightStart|NightEnd|Clock|RtcTrust|Boot|Wifi|Scan|Timing|Join|Assoc";
+const char kYlxdCommands[] PROGMEM = "Lamp|Night|Status|NightLight|DayLight|PowerOnMode|NightStart|NightEnd|Clock|RtcTrust|Boot|Wifi|Scan|Timing|Join|Assoc|StartupWait";
 void (* const YlxdCommands[])(void) PROGMEM = { &CmndLampNight, &CmndLampStatus, &CmndLampNightLight,
                                                 &CmndLampDayLight, &CmndLampPowerOnMode, &CmndLampNightStart,
-                                                &CmndLampNightEnd, &CmndLampClock, &CmndLampRtcTrust, &CmndLampBoot, &CmndLampWifi, &CmndLampScan, &CmndLampTiming, &CmndLampJoin, &CmndLampAssoc };
+                                                &CmndLampNightEnd, &CmndLampClock, &CmndLampRtcTrust, &CmndLampBoot, &CmndLampWifi, &CmndLampScan, &CmndLampTiming, &CmndLampJoin, &CmndLampAssoc, &CmndLampStartupWait };
 int8_t YlxdPowerOnGroup = -1;  // group to select in FUNC_PRE_INIT, -1 none
 
 bool Xlgt12(uint32_t function) {
@@ -485,6 +540,13 @@ bool Xlgt12(uint32_t function) {
         if (Settings->lamp_config_version<5 && Settings->lamp_power_on_mode>2) Settings->lamp_power_on_mode=0;
         Settings->lamp_config_version=5;
       }
+      if (Settings->lamp_config_version<6 || Settings->lamp_startup_wait>1200) {
+        Settings->lamp_startup_wait=1200;
+        Settings->lamp_config_version=6;
+      }
+      YlxdWaiting=YlxdInstant=YlxdWhiteSeen=false;
+      YlxdFirstWhiteMs=0;
+      YlxdFade.off();
       if (Settings->lamp_rtc_trust!=1) Settings->lamp_rtc_trust=0;
       if (Settings->lamp_power_on_mode > 4) Settings->lamp_power_on_mode = 0;
       YlxdPending=YlxdExplicit=YlxdWasOn=false;
@@ -502,6 +564,7 @@ bool Xlgt12(uint32_t function) {
       // the light state holds the dimmers.
       YlxdPowerOnGroup = -1;
       if (ResetReason() == REASON_DEFAULT_RST && Settings->lamp_power_on_mode != 1) {
+        YlxdWaiting=Settings->lamp_power_on_mode>=3 && Settings->lamp_startup_wait && !RtcTime.valid;
         YlxdPowerOnGroup = Settings->lamp_power_on_mode>=3 ? YlxdScheduledNight() :
                            (Settings->lamp_power_on_mode == 2 ? 1 : 0);
       }
@@ -532,6 +595,15 @@ bool Xlgt12(uint32_t function) {
         else if (!YlxdWasOn && !YlxdFirstFrame && !YlxdExplicit)
           YlxdSwitchGroup(YlxdScheduledNight(),false);
       }
+      if (YlxdWaiting) {
+        if (!power) YlxdWaiting=false;
+        else if (YlxdFirstFrame) {
+          YlxdHeldDimmer=YlxdWhiteDimmer();
+          YlxdHeldCT=light_state.getCT();
+        } else if (YlxdWhiteDimmer()!=YlxdHeldDimmer || light_state.getCT()!=YlxdHeldCT) {
+          YlxdCancelWait();
+        }
+      }
       YlxdFirstFrame=false;
       YlxdWasOn=power;
       if (power) YlxdExplicit=false;
@@ -540,17 +612,13 @@ bool Xlgt12(uint32_t function) {
         if (Settings->lamp_night) Settings->lamp_night_dimmer=dimmer;
         else Settings->lamp_day_dimmer=dimmer;
       }
-      const unsigned kelvin=YlxdKelvin(light_state.getCT());
-      const auto target=ylxd01yl::target(kelvin,power ? dimmer : 0,Settings->lamp_night);
       const uint32_t duration=(LightGetFadeSetting() && !TasmotaGlobal.skip_light_fade &&
           Light.fade_initialized && Settings->light_scheme == LS_POWER) ?
           LightGetSpeedSetting()*500u : 0;
       const uint32_t now=millis();
-      if (!ylxd01yl::equal(YlxdRequest.white,target) ||
-          YlxdRequest.white_brightness!=(power?dimmer:0) || YlxdRequest.night!=Settings->lamp_night) {
-        YlxdRequest.white=target; YlxdRequest.white_brightness=power?dimmer:0;
-        YlxdRequest.night=Settings->lamp_night;
-        YlxdFade.set(target,Settings->lamp_night,power?dimmer:0,duration,now);
+      if (!YlxdWaiting) {
+        YlxdWhiteFrame(power,YlxdInstant ? 0 : duration,now);
+        YlxdInstant=false;
       }
 #ifdef MT7697_LAMP_CEILING4
       uint8_t red,green,blue;
@@ -610,6 +678,7 @@ bool Xlgt12(uint32_t function) {
       return true;
     }
     case FUNC_ABOUT_TO_RESTART:
+      YlxdPending=YlxdWaiting=false;
       YlxdFade.off();
       YlxdRequest = {};
       YlxdRequest.white_brightness = 0xffffffff;

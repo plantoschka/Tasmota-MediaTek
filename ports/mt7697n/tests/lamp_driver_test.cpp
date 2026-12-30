@@ -21,6 +21,7 @@ uint32_t testOffset=3600;
 uint32_t RtcTimeZoneOffset(uint32_t) {return testOffset;}
 struct Config {
   int timezone=99, toffset[2]={60,120};
+  uint16_t lamp_startup_wait=65535;
   uint16_t lamp_night_start=9,lamp_night_end=10;
   uint8_t lamp_rtc_trust=1;
   uint8_t lamp_config_version=0,lamp_night=0,light_dimmer=100,poweronstate=3;
@@ -156,7 +157,7 @@ int main() {
   assert(Settings->lamp_day_dimmer==10);
 #endif
 #endif
-  assert(Settings->lamp_config_version==5 && !Settings->light_correction);
+  assert(Settings->lamp_config_version==6 && !Settings->light_correction);
   assert(!Settings->lamp_power_on_mode);
   assert(Settings->lamp_night_dimmer==5);
   assert(Xlgt12(FUNC_PRE_INIT) && ct_min==153 && ct_max==370);
@@ -400,6 +401,39 @@ int main() {
     RtcTime.valid=false;
     assert(YlxdScheduledNight() && YlxdPending);
     set(CmndLampPowerOnMode,"3");assert(Settings->lamp_power_on_mode==3);
+    assert(Settings->lamp_startup_wait==1200);
+    for (auto v:{"-1","1x","1201","99999",""}) {
+      set(CmndLampStartupWait,v);assert(Settings->lamp_startup_wait==1200);
+    }
+    auto cold=[](){now=25;RtcTime.valid=false;Light.power=kAllOn;reset_reason=REASON_DEFAULT_RST;
+      mt7697::bootTimes()={};Xlgt12(FUNC_MODULE_INIT);Xlgt12(FUNC_PRE_INIT);Xlgt12(FUNC_SET_CHANNELS);
+      assert(YlxdWaiting && !duties[31] && !duties[32] && !duties[33]);};
+    Settings->lamp_config_version=5;Settings->lamp_startup_wait=0;
+    cold();assert(Settings->lamp_startup_wait==1200 && Settings->lamp_power_on_mode==3);
+    assert(!YlxdNightLightOn() && !YlxdDayLightOn());
+    YlxdNightLightResponse();assert(response.find("OFF")!=std::string::npos);
+    YlxdDayLightResponse();assert(response.find("OFF")!=std::string::npos);
+    set(CmndLampPowerOnMode,"4");
+    for (unsigned hour:{11u,23u}) {
+      cold();now=668;Xlgt12(FUNC_SET_CHANNELS);Xlgt12(FUNC_LOOP);assert(!YlxdWhiteSeen);
+      RtcTime={true,hour,0};Xlgt12(FUNC_LOOP);
+      assert(YlxdWhiteSeen && !YlxdWaiting && !YlxdPending && !YlxdFade.active());
+      assert(bool(duties[31])==(hour==23) && bool(duties[32]|duties[33])==(hour==11));
+      assert(mt7697::bootTimes().settled==668 && YlxdFirstWhiteMs==668);
+    }
+    set(CmndLampPowerOnMode,"3");
+    cold();now=1199;Xlgt12(FUNC_LOOP);assert(!YlxdWhiteSeen);
+    now=1200;Xlgt12(FUNC_LOOP);assert(duties[31] && YlxdPending && !YlxdFade.active());
+    RtcTime={true,11,0};Xlgt12(FUNC_LOOP);Xlgt12(FUNC_SET_CHANNELS);assert(!Settings->lamp_night && YlxdFade.active());
+    cold();set(CmndLampDayLight,"ON");Xlgt12(FUNC_SET_CHANNELS);assert(!YlxdPending && (duties[32]|duties[33]));
+    cold();set(CmndLampNight,"1");Xlgt12(FUNC_SET_CHANNELS);assert(duties[31] && !YlxdPending);
+    cold();YlxdManualPowerOn(kYlxdWhiteDevice);Xlgt12(FUNC_SET_CHANNELS);assert(duties[31] && !YlxdPending);
+    cold();light_controller.changeDimmer(18,kYlxdWhiteDimmer);Xlgt12(FUNC_SET_CHANNELS);assert(!YlxdWaiting && duties[31]);
+    cold();Light.power=0;Xlgt12(FUNC_SET_CHANNELS);now=1300;Xlgt12(FUNC_LOOP);assert(!YlxdWhiteSeen && !YlxdPending);
+    Light.power=kAllOn;boot(REASON_SOFTWARE);assert(!YlxdWaiting);
+    set(CmndLampStartupWait,"500");cold();now=500;Xlgt12(FUNC_LOOP);assert(duties[31]);
+    set(CmndLampStartupWait,"0");now=25;
+    puts("V20: migration, dark wait, MQTT states, day/night, timeout, late sync and overrides passed");
     auto frame=[](){Xlgt12(FUNC_SET_CHANNELS);now+=600;Xlgt12(FUNC_LOOP);};
     Light.power=kAllOn;boot(REASON_DEFAULT_RST);frame();
     assert(YlxdPending && Settings->lamp_night && duties[31] && !duties[32] && !duties[33]);

@@ -721,7 +721,8 @@ typedef struct {
   uint8_t       lamp_rtc_trust;             // 409: explicit opt-in after retention test
   uint16_t      lamp_night_start;           // 40A: local minutes since midnight
   uint16_t      lamp_night_end;             // 40C
-  uint8_t       reserved_mt7697_40e[67];   // 40E
+  uint16_t      lamp_startup_wait;         // 40E: cold start deadline in ms
+  uint8_t       reserved_mt7697_410[65];   // 410
   char          serial_delimiter;          // 451
   uint8_t       seriallog_level;           // 452
   uint8_t       sleep;                     // 453
